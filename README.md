@@ -2,6 +2,12 @@
 
 這個專案有 M5Stack Core2 v1.3 的遊戲和程式。全部使用 PlatformIO。
 
+| 選單 | 打檔賽車 | 打雪人 |
+|---|---|---|
+| ![選單](docs/screens/menu.png) | ![打檔賽車](docs/screens/race.png) | ![打雪人](docs/screens/snow.png) |
+
+這些是 `games/console` 的畫面。更多畫面在 `games/console/README.md`。
+
 ## 內容
 
 | 資料夾 | 內容 | 需要 |

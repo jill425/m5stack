@@ -9,6 +9,17 @@
 | 打雪人 | 雪人從雪堆後面丟雪球。 |
 | 無限跑酷 | 沒有終點，越跑越快。 |
 
+## 畫面
+
+| | |
+|---|---|
+| ![選單](../../docs/screens/menu.png)<br>選單 | ![開始前的設定](../../docs/screens/ready.png)<br>開始前的設定 |
+| ![打檔賽車](../../docs/screens/race.png)<br>打檔賽車 | ![用搖桿打檔](../../docs/screens/race_gears.png)<br>打檔賽車：用搖桿打檔 |
+| ![太空射擊](../../docs/screens/space.png)<br>太空射擊 | ![打雪人](../../docs/screens/snow.png)<br>打雪人 |
+| ![無限跑酷](../../docs/screens/run.png)<br>無限跑酷 | ![設定](../../docs/screens/settings.png)<br>設定 |
+
+這些圖片是用相同的程式在電腦上畫的，放大 2 倍。Core2 的螢幕是 320 x 240。
+
 ## 安裝
 
 1. 在 VS Code 選「File → Open Folder」，打開 `games/console` 資料夾。
