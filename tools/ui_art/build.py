@@ -1,11 +1,12 @@
 """產生 Core2 選單的背景圖和中文字型，放在 games/console/assets/。
 
-只有修改選單的文字或圖片時才需要執行：
-    python3 build.py NotoSansTC_700Bold.ttf
+只有修改文字或圖片時才需要執行：
+    python3 build.py NotoSansTC_700Bold.ttf [capture.js 的輸出資料夾]
+有第 2 個參數時，也會重新產生遊戲的角色圖片（sprites.bin 和 src/sprite_ids.h）。
 需要 Pillow。字型：Noto Sans TC（OFL 授權，見 NOTO_SANS_TC_LICENSE.txt）。
 圖片來自 iPad 版的 3D 畫面。
 """
-import pathlib, re, struct, sys
+import json, pathlib, re, struct, sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = pathlib.Path(__file__).parent
@@ -96,6 +97,68 @@ def vlw(ttf, size, chars, out):
     print(out, len(table), "字", len(data), "bytes")
 
 
+# 固定大小的圖片：畫面上的寬度（像素）。其他圖片用 capture.js 的比例。
+NATIVE_W = {"CAR": 92, "SHIP": 78}
+# 用寬度決定比例的圖片：寬度是幾個遊戲單位
+UNIT_W = {"ROCK": 2.3, "GEM": 2.0, "TRIPLE": 2.0, "FIGHTER": 4.2, "SHOT": 1.5, "MOTHER": 15.0, "BALL": 0.6}
+UNIT_PPU = {"MOTHER": 12.0, "BALL": 90.0}
+PPU = {"PINE": 24, "SNOWPINE": 24, "CACTUS": 24, "STONE": 24, "SIGN": 30, "MAN": 25, "HELMET": 25, "BIG": 25, "GOLD": 25, "MOUND": 25,
+       "HOUSE": 12, "TREE": 20, "LAMP": 20, "BUS": 30, "RUN": 38, "JUMP": 38, "SLIDE": 38, "HURDLE": 30, "BAR": 30, "COIN": 38}
+
+
+def c565(im):
+    """RGB 換成 16 位元的顏色。高位元組在前面，和 M5GFX 的畫布相同。"""
+    out = bytearray()
+    for r, g, b in im.get_flattened_data():
+        v = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+        out += bytes((v >> 8, v & 255))
+    return bytes(out)
+
+
+def sprites(src):
+    src = pathlib.Path(src)
+    items = json.loads((src / "sprites.json").read_text())
+    heads, blobs, names = [], [], []
+    off = 2 + 2 + (len(items) + 1) * 28
+
+    def add(data):
+        nonlocal off
+        data += b"\0" * (-len(data) % 4)
+        blobs.append(data)
+        off += len(data)
+        return off - len(data)
+
+    for it in items:
+        key = re.sub(r"(B?_\w+|\d+_\d+|\d+)$", "", it["name"])
+        key = next((k for k in list(NATIVE_W) + list(UNIT_W) + list(PPU) if it["name"].startswith(k)), key)
+        im = Image.open(src / (it["name"] + ".png")).convert("RGBA")
+        x0, y0, x1, y1 = im.getchannel("A").getbbox()
+        ppu = it["ppu"]
+        k = 0.25                                             # capture.js 的圖片是 4 倍大
+        if key in NATIVE_W: k = NATIVE_W[key] / (x1 - x0); ppu *= k * 4
+        elif key in UNIT_W: ppu = UNIT_PPU.get(key, 30.0); k = ppu * UNIT_W[key] / (x1 - x0)
+        elif key in PPU: k = 0.25 * PPU[key] / ppu; ppu = PPU[key]
+        mips = []
+        for m in (1, 0.5):
+            kk = k * m
+            w, h = max(1, round((x1 - x0) * kk)), max(1, round((y1 - y0) * kk))
+            c = im.crop((x0, y0, x1, y1)).convert("RGBa").resize((w, h), Image.LANCZOS).convert("RGBA")
+            a = c.getchannel("A").tobytes()
+            mips.append(struct.pack("<HHhhI", w, h, round((it["ax"] - x0) * kk), round((it["ay"] - y0) * kk), add(c565(c.convert("RGB")) + a)))
+        heads.append(struct.pack("<HH", round(ppu * 64), 0) + b"".join(mips))
+        names.append(it["name"])
+    # 雪地的背景：不透明
+    b = Image.open(src / "bg_snow.png").convert("RGB").resize((380, 240), Image.LANCZOS).crop((18, 0, 362, 240))
+    heads.append(struct.pack("<HH", 64, 1) + struct.pack("<HHhhI", 344, 240, 172, 0, add(c565(b))) * 2)
+    names.append("BG_SNOW")
+    data = struct.pack("<HH", 0x5053, len(heads)) + b"".join(heads) + b"".join(blobs)
+    (OUT / "sprites.bin").write_bytes(data)
+    ids = "// 圖片的編號。由 tools/ui_art/build.py 產生，不要手動修改。\n#pragma once\nenum SpriteId {\n"
+    ids += "".join(f"  SPR_{n},\n" for n in names) + "  SPR_COUNT\n};\n"
+    (GAME / "src" / "sprite_ids.h").write_text(ids, encoding="utf-8")
+    print("sprites.bin", len(names), "張", len(data), "bytes")
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     menu()
@@ -103,8 +166,11 @@ if __name__ == "__main__":
         ready(n, o, r)
     plain("settings.jpg", 4)
     plain("plain.jpg", 0)
-    src = (GAME / "src" / "main.cpp").read_text(encoding="utf-8")
+    if len(sys.argv) > 2:
+        sprites(sys.argv[2])
+    src = "".join(f.read_text(encoding="utf-8") for f in sorted((GAME / "src").glob("*")) if f.name != "web_files.h")
     text = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', src))
     chars = {c for c in text if ord(c) > 126} | {chr(c) for c in range(33, 127)}
     for size, name in [(13, "font13.vlw"), (18, "font18.vlw"), (28, "font28.vlw")]:
         vlw(sys.argv[1], size, chars, name)
+    vlw(sys.argv[1], 64, set("0123456789N"), "font64.vlw")

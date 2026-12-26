@@ -119,25 +119,26 @@ class SpaceGame : public Game {
   }
 
   void draw(lgfx::LGFXBase& g) override {
-    g.fillScreen(0);
+    static const uint8_t TOP[3] = {5, 7, 28}, BOT[3] = {40, 20, 72};
+    art::vgrad(0, SH, TOP, BOT);
     camX = x * 0.62f; camY = y * 0.62f + 1.4f;
     for (int i = 0; i < 46; i++) {                    // 星星
       uint32_t h = (i + 1) * 2654435761u;
       float z = 110 - fmodf(dist * 0.8f + (h & 127) * 0.87f, 110), sx, sy, s;
       project(((h >> 8) % 100 - 50) * 0.9f, ((h >> 16) % 100 - 50) * 0.6f, z, sx, sy, s);
-      int w = z < 30 ? 2 : 1; g.fillRect(sx, sy, w, w + (z < 25), z < 60 ? 0xFFFF : rgb(110, 110, 170));
+      art::disc(sx, sy, z < 30 ? 1.5f : z < 60 ? 1.0f : 0.7f, (h >> 20) & 1 ? rgb(190, 210, 255) : 0xFFFF, z < 60 ? 255 : 150);
     }
     uint8_t order[MAXO]; int n = 0;                   // 從遠畫到近
     for (int i = 0; i < MAXO; i++) if (ob[i].on) { int k = n++; while (k > 0 && ob[order[k - 1]].z < ob[i].z) { order[k] = order[k - 1]; k--; } order[k] = i; }
     bool ship = false;
     for (int i = 0; i < n; i++) { const Obj& o = ob[order[i]]; if (o.z < 0 && !ship) { lasers(g); drawShip(g); ship = true; } drawObj(g, o); }
     if (!ship) { lasers(g); drawShip(g); }
-    char b[16];
-    g.drawRect(6, 7, 104, 12, 0xFFFF);
-    g.fillRect(8, 9, shield, 8, shield < 30 ? rgb(255, 72, 0) : rgb(0, 218, 255));
-    snprintf(b, sizeof(b), "SECTOR %d", sector); label(g, b, 160, 13, 1, rgb(180, 180, 255));
+    char b[20];
+    art::panel(6, 6, 108, 14, 7, HUD_INK, 200);                 // 護盾
+    if (shield > 3) art::panel(8, 8, 104 * shield / 100, 10, 5, shield < 30 ? rgb(255, 84, 60) : rgb(60, 210, 255));
+    snprintf(b, sizeof(b), "第 %d 區", sector); labelS(g, b, 160, 13, 1, rgb(190, 196, 255));
     topScore(g, score);
-    for (auto& o : ob) if (o.on && o.k == MOTHER) { g.drawRect(60, 226, 200, 8, 0xFFFF); g.fillRect(62, 228, 196 * clampf(o.hp / motherHp(), 0, 1), 4, rgb(255, 0, 0)); }
+    for (auto& o : ob) if (o.on && o.k == MOTHER) { art::panel(60, 225, 200, 10, 5, HUD_INK, 200); art::panel(62, 227, 4 + 192 * clampf(o.hp / motherHp(), 0, 1), 6, 3, rgb(255, 60, 50)); }
   }
 
  private:
@@ -180,40 +181,31 @@ class SpaceGame : public Game {
   void lasers(lgfx::LGFXBase& g) const {
     for (auto& l : la) if (l.on) {
       float a, b, c, d, s; project(l.x, l.y, l.z, a, b, s); project(l.x, l.y, l.z + 7, c, d, s);
-      g.drawLine(a, b, c, d, rgb(0, 255, 170)); g.drawLine(a + 1, b, c, d, rgb(0, 255, 170));
+      g.drawWideLine(a, b, c, d, 1.6f, rgb(60, 255, 190));
     }
   }
   void drawShip(lgfx::LGFXBase& g) const {
     if (inv > 0 && ((int)(t * 18) & 1)) return;
     float sx, sy, s; project(x, y, 0, sx, sy, s);
-    float b = vx * 0.55f;                              // 轉彎時傾斜
-    g.fillTriangle(sx - 26, sy + 6 + b, sx + 26, sy + 6 - b, sx, sy - 7, rgb(110, 145, 170));
-    g.fillTriangle(sx - 8, sy + 8, sx + 8, sy + 8, sx, sy - 13, 0xFFFF);
-    g.fillCircle(sx, sy - 2, 3, rgb(0, 145, 255));
-    int f = 4 + ((int)(t * 30) & 3);
-    g.fillCircle(sx - 9, sy + 8, f, rgb(255, 145, 0)); g.fillCircle(sx + 9, sy + 8, f, rgb(255, 145, 0));
+    int f = (int)lroundf(clampf(vx * 0.09f, -2, 2)) + 2;     // 轉彎時傾斜
+    art::put(SPR_SHIP_0 + f, sx, sy, 1);
   }
   void drawObj(lgfx::LGFXBase& g, const Obj& o) const {
     if (o.z < -7) return;
     float sx, sy, s; project(o.x, o.y, o.z, sx, sy, s);
     float r = o.r * s; if (r < 1) r = 1;
-    if (sx < -r || sx > SW + r || sy < -r || sy > SH + r) return;
-    bool f = o.flash > 0;
+    if (sx < -r * 1.6f || sx > SW + r * 1.6f || sy < -r || sy > SH + r) return;
+    if (s > 60) s = 60;
+    art::Fx fx;
+    if (o.flash > 0) { fx.tint = 0xFFFF; fx.amount = 170; }
+    else if (o.z > 45) { fx.tint = rgb(24, 14, 52); fx.amount = (int)(clampf((o.z - 45) / 70, 0, 1) * 190); }
     switch (o.k) {
-      case ROCK: case BIGROCK:
-        g.fillCircle(sx, sy, r, f ? 0xFFFF : o.z > 60 ? rgb(72, 72, 85) : rgb(145, 110, 85));
-        g.fillCircle(sx - r * 0.3f, sy - r * 0.3f, r * 0.55f, f ? 0xFFFF : rgb(182, 145, 85));
-        g.fillCircle(sx + r * 0.35f, sy + r * 0.2f, r * 0.22f, rgb(72, 36, 0)); break;
-      case GEM: g.fillTriangle(sx, sy - r, sx - r, sy, sx + r, sy, rgb(110, 255, 85)); g.fillTriangle(sx, sy + r, sx - r, sy, sx + r, sy, rgb(0, 182, 0)); break;
-      case STAR: g.fillCircle(sx, sy, r, rgb(255, 218, 0)); label(g, "3", sx, sy, clampf(r / 6, 1, 5), 0); break;
-      case FIGHTER:
-        g.fillTriangle(sx - r * 1.4f, sy - r * 0.5f, sx + r * 1.4f, sy - r * 0.5f, sx, sy + r * 0.6f, f ? 0xFFFF : rgb(218, 36, 85));
-        g.fillCircle(sx, sy, r * 0.4f, rgb(255, 218, 0)); break;
-      case SHOT: g.fillCircle(sx, sy, r + 1, rgb(255, 0, 0)); g.fillCircle(sx, sy, r * 0.5f, rgb(255, 218, 170)); break;
-      case MOTHER:
-        g.fillEllipse(sx, sy, r * 1.5f, r * 0.5f, f ? 0xFFFF : rgb(145, 72, 170)); g.fillEllipse(sx, sy - r * 0.3f, r * 0.7f, r * 0.45f, rgb(110, 218, 255));
-        for (int i = -2; i <= 2; i++) g.fillCircle(sx + i * r * 0.5f, sy + r * 0.12f, r * 0.09f + 1, ((int)(t * 6) + i) & 1 ? rgb(255, 0, 0) : rgb(255, 218, 0));
-        break;
+      case ROCK: case BIGROCK: art::at(SPR_ROCK0_0 + (o.id % 9), sx, sy, s * o.r, fx); break;
+      case GEM: art::at(SPR_GEM, sx, sy, s, fx); break;
+      case STAR: art::at(SPR_TRIPLE, sx, sy, s, fx); break;
+      case FIGHTER: art::at(SPR_FIGHTER, sx, sy, s, fx); break;
+      case SHOT: art::disc(sx, sy, fminf(r * 1.5f, 16), rgb(255, 60, 40), 70); art::at(SPR_SHOT, sx, sy, fminf(s, 36), fx); break;
+      case MOTHER: art::at(SPR_MOTHER, sx, sy, s, fx); break;
     }
   }
 };

@@ -216,26 +216,26 @@ void readInput() {
   extern const uint8_t name##_a[] asm("_binary_assets_" #name "_start"); \
   extern const uint8_t name##_b[] asm("_binary_assets_" #name "_end");
 ASSET(menu_jpg) ASSET(race_jpg) ASSET(space_jpg) ASSET(snow_jpg) ASSET(run_jpg) ASSET(settings_jpg) ASSET(plain_jpg)
-ASSET(font13_vlw) ASSET(font18_vlw) ASSET(font28_vlw)
+ASSET(font13_vlw) ASSET(font18_vlw) ASSET(font28_vlw) ASSET(font64_vlw) ASSET(sprites_bin)
 struct Asset { const uint8_t *a, *b; };
 enum Back { B_RACE, B_SPACE, B_SNOW, B_RUN, B_MENU, B_SETTINGS, B_PLAIN };
 const Asset BACKS[] = {{race_jpg_a, race_jpg_b}, {space_jpg_a, space_jpg_b}, {snow_jpg_a, snow_jpg_b}, {run_jpg_a, run_jpg_b},
                        {menu_jpg_a, menu_jpg_b}, {settings_jpg_a, settings_jpg_b}, {plain_jpg_a, plain_jpg_b}};
-const Asset FONT_DATA[] = {{font13_vlw_a, font13_vlw_b}, {font18_vlw_a, font18_vlw_b}, {font28_vlw_a, font28_vlw_b}};
-enum FontSize { S13, S18, S28 };
-lgfx::PointerWrapper fontSrc[3];
-lgfx::VLWfont smooth[3];
+const Asset FONT_DATA[] = {{font13_vlw_a, font13_vlw_b}, {font18_vlw_a, font18_vlw_b}, {font28_vlw_a, font28_vlw_b}, {font64_vlw_a, font64_vlw_b}};
+enum FontSize { S13, S18, S28, S64 };       // S64 只有數字
+lgfx::PointerWrapper fontSrc[4];
+lgfx::VLWfont smooth[4];
 const uint16_t DIM = rgb(170, 182, 215), INK = rgb(16, 18, 32);
 
 void setupUi() {
   ui.setColorDepth(16); ui.setPsram(true); ui.createSprite(SW, SH);
   bg.setColorDepth(16); bg.setPsram(true); bg.createSprite(SW, SH);
-  for (int i = 0; i < 3; i++) { fontSrc[i].set(FONT_DATA[i].a, FONT_DATA[i].b - FONT_DATA[i].a); smooth[i].loadFont(&fontSrc[i]); }
+  for (int i = 0; i < 4; i++) { fontSrc[i].set(FONT_DATA[i].a, FONT_DATA[i].b - FONT_DATA[i].a); smooth[i].loadFont(&fontSrc[i]); if (i < 3) gameFont(i) = &smooth[i]; }
 }
 // 平滑的字。畫完要換回內建字型，遊戲的畫面才不會變
 void say(M5Canvas& g, const char* s, int x, int y, FontSize f, uint16_t c, textdatum_t d = middle_center) {
-  g.setFont(&smooth[f]);
-  label(g, s, x, y, 1, c, d);
+  g.setFont(&smooth[f]); g.setTextDatum(d); g.setTextSize(1); g.setTextColor(c);
+  g.drawString(s, x, y);
   g.setFont(&fonts::Font0);
 }
 void say(const char* s, int x, int y, FontSize f, uint16_t c, textdatum_t d = middle_center) { say(ui, s, x, y, f, c, d); }
@@ -549,7 +549,7 @@ void drawDash() {
     say(cv, "按住螢幕：煞車", 160, 192, S18, GRY);
     uint16_t c = race.sweet() && race.trans != rally::T_AUTO ? CYN : (race.limiter() ? ORG : TFT_WHITE);
     if (race.gear) snprintf(b, sizeof(b), "%d", race.gear); else snprintf(b, sizeof(b), "N");
-    txt(b, 160, 98, 9, c);
+    say(cv, b, 160, 96, S64, c);
     if (rin.brake) { cv.fillRect(0, 60, 40, 70, rgb(255, 0, 0)); cv.fillRect(280, 60, 40, 70, rgb(255, 0, 0)); }
     cv.drawRect(20, 142, 280, 14, GRY);
     cv.fillRect(22, 144, 276 * clampf(race.rev, 0, 1), 10, c);
@@ -558,7 +558,7 @@ void drawDash() {
     static const char* HINT[NGAME] = {"", "按住：射擊", "點一下：丟雪球", "在這裡滑動"};
     say(cv, HINT[cfg.sel], 160, 192, S18, GRY);
     snprintf(b, sizeof(b), "%lu", (unsigned long)g.score);
-    txt(b, 160, 98, 6, TFT_WHITE);
+    say(cv, b, 160, 96, S64, TFT_WHITE);
     cv.drawRect(20, 142, 280, 14, GRY);
     cv.fillRect(22, 144, 276 * g.life() / 100, 10, g.life() > 30 ? GRN : ORG);
   }
@@ -603,7 +603,8 @@ void resultTick(float dt) {
   char b[40], t[16];
   if (cfg.sel == G_RACE) race.update(rin, dt);
   if (onIpad()) cv.fillScreen(0); else drawGame();
-  cv.fillRoundRect(34, 46, 252, 154, 14, DRK);
+  art::veil(0, 110);
+  art::panel(34, 46, 252, 154, 16, HUD_INK, 235);
   if (cfg.sel == G_RACE) {
     int m = race.medal();
     static const char* NAMES[] = {"完成", "銅牌", "銀牌", "金牌"};
@@ -627,7 +628,8 @@ void resultTick(float dt) {
 
 void pausedTick() {
   if (onIpad()) cv.fillScreen(0); else drawGame();
-  cv.fillRoundRect(40, 65, 240, 115, 14, DRK);
+  art::veil(0, 110);
+  art::panel(40, 65, 240, 115, 16, HUD_INK, 235);
   say(cv, "暫停", 160, 90, S28, TFT_WHITE);
   say(cv, pauseNote, 160, 116, S13, ORG);
   say(cv, "點螢幕：繼續", 160, 140, S13, TFT_WHITE);
@@ -695,12 +697,10 @@ void setup() {
   car.init();
   xTaskCreatePinnedToCore(soundTask, "car", 4096, nullptr, 2, nullptr, 0);
 
-  cv.setColorDepth(8);
-  cv.setPsram(false);
-  if (!cv.createSprite(SW, SH)) {
-    cv.setPsram(true);
-    cv.createSprite(SW, SH);
-  }
+  cv.setColorDepth(16);                    // 153 KB，放在 PSRAM
+  cv.setPsram(true);
+  cv.createSprite(SW, SH);
+  art::begin(cv.getBuffer(), sprites_bin_a);
   setupUi();
   joy.begin();
   for (int i = 0; i < 4; i++) { joy.read(); delay(10); }

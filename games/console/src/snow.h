@@ -121,33 +121,29 @@ class SnowGame : public Game {
 
   void draw(lgfx::LGFXBase& g) override {
     int pan = ax * 10;
-    g.fillRect(0, 0, SW, 104, rgb(145, 218, 255)); g.fillRect(0, 104, SW, 136, rgb(255, 255, 255));
-    for (int i = 0; i < 6; i++) g.fillCircle(i * 70 - 10 - pan, 128, 46, rgb(218, 255, 255));
-    for (int i = 0; i < 9; i++) { int x = i * 42 + (i * 37) % 23 - pan, y = 100 + (i * 13) % 9; g.fillTriangle(x - 10, y, x + 10, y, x, y - 34, rgb(0, 110, 85)); g.fillTriangle(x - 5, y - 18, x + 5, y - 18, x, y - 34, 0xFFFF); }
-    g.fillRect(0, 112, SW, 128, 0xFFFF);
+    art::put(SPR_BG_SNOW, 160 - pan, 0, 1);
     for (int row = 2; row >= 0; row--) {                // 從遠畫到近
       for (auto& e : en) if (e.on && rowOf(e.z) == row) drawEnemy(g, e, pan);
       for (int i = 0; i < NSLOT; i++) {
         float x, z; slotPos(i, x, z); if (rowOf(z) != row) continue;
-        float sx, sy, s; proj(x, 0, z - 0.8f, sx, sy, s); sx -= pan;
-        g.fillEllipse(sx, sy + 0.2f * s, 1.9f * s, 0.95f * s, rgb(182, 218, 255)); g.fillEllipse(sx, sy + 0.05f * s, 1.8f * s, 0.8f * s, rgb(218, 255, 255));
-        g.fillRect(sx - 2 * s, sy + 0.4f * s, 4 * s, 0.9f * s, 0xFFFF);
+        float sx, sy, s; proj(x, 0, z - 0.8f, sx, sy, s);
+        art::at(SPR_MOUND, sx - pan, sy + 0.12f * s, s * 0.8f);
       }
     }
     for (auto& b : ba) if (b.on) {
       float x, y, z, sx, sy, s; where(b, x, y, z); proj(x, y, z < 0.8f ? 0.8f : z, sx, sy, s); sx -= pan;
       if (!b.enemy) { float o = 1 - clampf(b.z / 7, 0, 1); sx += 60 * o; sy += 70 * o; }
-      int r = clampf(0.28f * s, 2, 40);
-      g.fillCircle(sx, sy, r + 1, b.enemy ? rgb(255, 0, 0) : rgb(72, 110, 170)); g.fillCircle(sx, sy, r, 0xFFFF);
+      art::at(b.enemy ? SPR_BALLBAD : SPR_BALL, sx, sy, clampf(s, 9, 140));
     }
     int cx = 160 + ax * AX * F - pan, cy = 120 + ay * AY * F;
-    uint16_t red = rgb(255, 0, 0);
-    g.drawCircle(cx, cy, 13, red); g.drawCircle(cx, cy, 12, red); g.drawFastHLine(cx - 18, cy, 37, red); g.drawFastVLine(cx, cy - 18, 37, red);
-    if (hurtT > 0) for (int i = 0; i < 9; i++) g.fillCircle((i * 83) % 320, (i * 57) % 240, 18 + (i * 7) % 18, rgb(218, 255, 255));
-    g.fillRect(0, 0, SW, 24, rgb(0, 36, 85));
-    for (int i = 0; i < MAX_HP; i++) heart(g, 12 + i * 16, 11, i < hp ? rgb(255, 0, 0) : rgb(72, 72, 85));
-    char b[16]; snprintf(b, sizeof(b), "WAVE %d", wave); label(g, b, 140, 12, 1, 0xFFFF);
-    if (combo > 1) { snprintf(b, sizeof(b), "x%d", combo > 5 ? 5 : combo); label(g, b, 195, 12, 2, rgb(255, 218, 0)); }
+    uint16_t red = rgb(255, 50, 40);
+    art::ring(cx, cy, 12.5f, 4, 0xFFFF, 150); art::ring(cx, cy, 12.5f, 2, red);
+    g.fillRect(cx - 19, cy - 1, 10, 2, red); g.fillRect(cx + 10, cy - 1, 10, 2, red); g.fillRect(cx - 1, cy - 19, 2, 10, red); g.fillRect(cx - 1, cy + 10, 2, 10, red);
+    if (hurtT > 0) for (int i = 0; i < 9; i++) art::disc((i * 83) % 320, (i * 57) % 240, 20 + (i * 7) % 18, 0xFFFF, 200);
+    art::panel(0, 0, SW, 24, 0, HUD_INK, 170);
+    for (int i = 0; i < MAX_HP; i++) heart(g, 12 + i * 16, 11, i < hp ? rgb(255, 60, 60) : rgb(90, 98, 130));
+    char b[20]; snprintf(b, sizeof(b), "第 %d 波", wave); label(g, b, 140, 12, 1, 0xFFFF);
+    if (combo > 1) { snprintf(b, sizeof(b), "x%d", combo > 5 ? 5 : combo); label(g, b, 200, 12, 2, rgb(255, 208, 40)); }
     topScore(g, score);
   }
 
@@ -203,15 +199,12 @@ class SnowGame : public Game {
     if (++kills >= 8 + wave * 2) { kills = 0; wave++; events |= LEVEL; }
   }
   void drawEnemy(lgfx::LGFXBase& g, const Enemy& e, int pan) const {
-    float sx, sy, s; float h = height(e); proj(e.x, h * (e.up - 1), e.z, sx, sy, s); sx -= pan;
-    float u = s * h / 2.8f;
-    uint16_t body = e.flash > 0 ? rgb(255, 145, 85) : e.k == GOLD ? rgb(255, 182, 0) : 0xFFFF, line = rgb(110, 145, 170), ink = rgb(0, 0, 0);
-    auto ball = [&](float y, float r) { g.fillCircle(sx, sy - y * u, r * u + 1, line); g.fillCircle(sx, sy - y * u, r * u, body); };
-    ball(0.6f, 0.75f); ball(1.45f, 0.55f); ball(2.15f, 0.42f);
-    g.fillCircle(sx - 0.15f * u, sy - 2.25f * u, 0.06f * u + 1, ink); g.fillCircle(sx + 0.15f * u, sy - 2.25f * u, 0.06f * u + 1, ink);
-    g.fillTriangle(sx, sy - 2.2f * u, sx, sy - 2.0f * u, sx + 0.4f * u, sy - 2.08f * u, rgb(255, 110, 0));
-    if (e.k == HELMET) g.fillEllipse(sx, sy - 2.45f * u, 0.5f * u, 0.28f * u, rgb(110, 110, 85));
-    else if (e.k != GOLD) { g.fillRect(sx - 0.5f * u, sy - 2.55f * u, u, 0.1f * u + 1, ink); g.fillRect(sx - 0.3f * u, sy - 2.95f * u, 0.6f * u, 0.45f * u, e.k == BIG ? rgb(182, 0, 0) : ink); }
-    if (e.s == WINDUP) { g.fillCircle(sx, sy - 3.4f * u, 9, rgb(255, 0, 0)); label(g, "!", sx, sy - 3.4f * u, 2, 0xFFFF); g.fillCircle(sx + 0.8f * u, sy - 2.2f * u, 0.25f * u, 0xFFFF); }
+    static const int SPR[] = {SPR_MAN_0, SPR_HELMET_0, SPR_BIG_0, SPR_GOLD_0};
+    float sx, sy, s, gx, gy, gs; float h = height(e); proj(e.x, h * (e.up - 1), e.z, sx, sy, s); sx -= pan;
+    proj(e.x, 0, e.z - 0.8f, gx, gy, gs);              // 雪堆下面的部分不畫
+    art::Fx fx; fx.clipBottom = (int)(gy + 0.1f * gs);
+    if (e.flash > 0) { fx.tint = rgb(255, 150, 90); fx.amount = 150; }
+    art::at(SPR[e.k] + (e.s == WINDUP && e.k != GOLD), sx, sy, s, fx);
+    if (e.s == WINDUP) { art::disc(sx, sy - (h + 0.65f) * s, 9, rgb(255, 40, 30)); label(g, "!", sx, sy - (h + 0.65f) * s, 2, 0xFFFF); }
   }
 };

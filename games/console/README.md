@@ -75,7 +75,7 @@ Core2 自動偵測 Joystick2。把它接到紅色的 Port A。隨時可以接上
 | `src/main.cpp` 的最上面 | 傾斜的靈敏度、滑動的距離、引擎的音量。 |
 | `src/space.h`、`src/snow.h`、`src/run.h` | 每款遊戲的規則。3 個數字依序是簡單、普通、困難。 |
 | `src/rally.h`、`src/carsound.h` | 賽車的規則和聲音。請看 `RACE.md`。 |
-| `assets/` | 選單的圖片和字型。修改選單的文字後，要執行 `tools/ui_art/build.py`，不然新的字不會顯示。 |
+| `assets/` | 選單的圖片、字型，和遊戲的角色圖片（`sprites.bin`）。修改螢幕上的文字後，要執行 `tools/ui_art/build.py`，不然新的字不會顯示。角色圖片來自 iPad 版的 3D 模型：先執行 `tools/ui_art/capture.js`，再執行 `build.py`。 |
 | `web/` | iPad 的網頁。編譯時會自動更新。 |
 
 網頁使用 Three.js r170。授權是 MIT。請看 `../../tools/THREE_LICENSE.txt`。

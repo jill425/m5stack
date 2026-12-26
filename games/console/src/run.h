@@ -87,30 +87,43 @@ class RunGame : public Game {
   }
 
   void draw(lgfx::LGFXBase& g) override {
-    static const uint8_t SKY[4][3] = {{110, 218, 255}, {255, 145, 85}, {36, 36, 85}, {182, 218, 255}}, GND[4][3] = {{0, 145, 0}, {218, 145, 85}, {0, 36, 85}, {255, 255, 255}};
-    int zi = zone % 4;
+    const Zone& Z = zoneLook();
     camX = x * 1.35f;
-    g.fillRect(0, 0, SW, HOR, rgb(SKY[zi][0], SKY[zi][1], SKY[zi][2]));
-    for (int i = 0; i < 9; i++) { int h = 20 + (i * 53) % 34, bx = i * 40 - 12 - x * 6; g.fillRect(bx, HOR - h, 30, h, zi == 2 ? rgb(72, 72, 170) : rgb(145, 145, 170)); }
-    uint16_t gr = rgb(GND[zi][0], GND[zi][1], GND[zi][2]);
+    art::vgrad(0, HOR, Z.skyT, Z.skyB);
+    for (int i = 0; i < 12; i++) {                     // 遠方的大樓
+      int h = 14 + (i * 53) % 30, bx = i * 30 - 20 - x * 5;
+      g.fillRect(bx, HOR - h, 24, h, tone(Z.far, Z.skyB, 0.35f + (i % 3) * 0.15f));
+    }
     for (int y0 = HOR; y0 < SH; y0++) {                // 地面，用條紋表現速度
       float z = F * CH / (y0 - HOR + 0.5f) - CZ, s = F / (z + CZ);
       bool alt = (int)floorf((z + dist) / 5) & 1;
-      g.drawFastHLine(0, y0, SW, gr);
-      if (alt) { g.drawFastHLine(0, y0, SW, zi == 3 ? rgb(218, 255, 255) : zi == 0 ? rgb(0, 110, 0) : zi == 1 ? rgb(182, 110, 85) : rgb(0, 0, 85)); }
-      int l = 160 + (-3.3f - camX) * s, r = 160 + (3.3f - camX) * s;
-      g.drawFastHLine(l, y0, r - l, alt ? rgb(110, 110, 85) : rgb(72, 72, 85));
-      for (int k = -1; k <= 1; k += 2) g.drawFastHLine(160 + (k * 1.1f - camX) * s, y0, (int)(0.08f * s) + 1, 0xFFFF);
+      float fog = clampf((z - 30) / 60, 0, 1) * 0.75f, c = 160 - camX * s;
+      art::hline(0, y0, SW, tone(alt ? Z.groundA : Z.groundB, Z.skyB, fog));
+      art::span(y0, c - 4.3f * s, c + 4.3f * s, tone(Z.walk, Z.skyB, fog));
+      art::span(y0, c - 3.3f * s, c + 3.3f * s, tone(alt ? Z.roadA : Z.roadB, Z.skyB, fog));
+      uint16_t ln = tone(Z.line, Z.skyB, fog);
+      for (int k = -1; k <= 1; k += 2) {
+        art::span(y0, c + (k * 3.3f - 0.08f) * s, c + (k * 3.3f + 0.08f) * s, ln);
+        if (alt) art::span(y0, c + (k * 1.1f - 0.05f) * s, c + (k * 1.1f + 0.05f) * s, ln);
+      }
+    }
+    art::Fx sfx; sfx.tint = Z.tint; sfx.amount = Z.amount;
+    for (int k = 6; k >= 0; k--) for (int sd = -1; sd <= 1; sd += 2) {    // 路邊的房子和樹：從遠畫到近
+      float base = floorf(dist / 14) + k, z = base * 14 - dist, sx, sy, s;
+      uint32_t h = ((uint32_t)base * 2 + (sd > 0)) * 2654435761u >> 12;
+      sfx.mirror = sd > 0;
+      if (z > 1.5f) { proj(sd * 5.6f, 0, z, sx, sy, s); art::at(SPR_HOUSE0 + h % 3, sx, sy, s, sfx); }
+      if (z - 7 > -3) { proj(sd * 4.0f, 0, z - 7, sx, sy, s); art::at(h & 8 ? SPR_TREE : SPR_LAMP, sx, sy, s, sfx); }
     }
     uint8_t ord[MAXO]; int n = 0;
     for (int i = 0; i < MAXO; i++) if (ob[i].on && ob[i].z > -3) { int k = n++; while (k > 0 && ob[ord[k - 1]].z < ob[i].z) { ord[k] = ord[k - 1]; k--; } ord[k] = i; }
     bool me = false;
     for (int i = 0; i < n; i++) { const Obj& o = ob[ord[i]]; if (o.z < 0 && !me) { drawMe(g); me = true; } drawObj(g, o); }
     if (!me) drawMe(g);
-    for (int i = 0; i < maxHp(); i++) heart(g, 12 + i * 16, 10, i < hp ? rgb(255, 0, 0) : rgb(72, 72, 85));
-    char b[16]; snprintf(b, sizeof(b), "%dm", (int)dist); label(g, b, 160, 11, 2, 0xFFFF);
-    if (shield) g.drawCircle(76, 10, 7, rgb(0, 218, 255));
-    if (magnet > 0) label(g, "MAGNET", 105, 10, 1, rgb(255, 0, 0));
+    for (int i = 0; i < maxHp(); i++) heart(g, 12 + i * 16, 11, i < hp ? rgb(255, 60, 60) : rgb(60, 66, 96));
+    char b[16]; snprintf(b, sizeof(b), "%dm", (int)dist); labelS(g, b, 160, 12, 2, 0xFFFF);
+    if (shield) art::put(SPR_SHIELD, 78, 12, 0.4f);
+    if (magnet > 0) art::put(SPR_MAGNET, 100, 12, 0.4f);
     topScore(g, score);
   }
 
@@ -143,36 +156,45 @@ class RunGame : public Game {
     nextRow += clampf(V * GAP[level] * rnd(0.95f, 1.35f), 13, 60);
   }
   void proj(float ox, float oy, float oz, float& sx, float& sy, float& s) const { s = F / (oz + CZ); sx = 160 + (ox - camX) * s; sy = HOR + (CH - oy) * s; }
-  void slab(lgfx::LGFXBase& g, float l, float y0, float y1, float w, float z, float dep, uint16_t c, uint16_t top) const {
-    float ax, ay, as, bx, by, bs; proj(l, y1, z, ax, ay, as); proj(l, y1, z + dep, bx, by, bs);
-    if (by < ay) { g.fillTriangle(ax - w * as, ay, ax + w * as, ay, bx + w * bs, by, top); g.fillTriangle(ax - w * as, ay, bx + w * bs, by, bx - w * bs, by, top); }
-    g.fillRect(ax - w * as, ay, 2 * w * as, (y1 - y0) * as + 1, c);
+  // 每 4 個區域換一次顏色：白天、黃昏、夜晚、雪地
+  struct Zone { uint8_t skyT[3], skyB[3], far[3], groundA[3], groundB[3], walk[3], roadA[3], roadB[3], line[3]; uint16_t tint; int amount; };
+  const Zone& zoneLook() const {
+    static const Zone Z[4] = {
+      {{80, 170, 245}, {200, 232, 252}, {120, 140, 180}, {88, 172, 76}, {78, 158, 68}, {186, 186, 178}, {92, 94, 104}, {84, 86, 96}, {245, 245, 245}, 0xFFFF, 0},
+      {{235, 120, 80}, {255, 212, 140}, {150, 90, 100}, {210, 150, 90}, {196, 138, 82}, {206, 180, 150}, {106, 92, 96}, {98, 84, 88}, {255, 236, 200}, rgb(255, 150, 70), 50},
+      {{8, 10, 36}, {40, 44, 104}, {30, 34, 80}, {16, 44, 54}, {12, 36, 46}, {58, 62, 92}, {40, 42, 62}, {34, 36, 56}, {190, 200, 240}, rgb(6, 10, 40), 120},
+      {{140, 180, 240}, {226, 236, 252}, {160, 176, 210}, {246, 248, 252}, {230, 236, 246}, {206, 214, 228}, {120, 130, 150}, {112, 122, 142}, {250, 250, 250}, 0xFFFF, 40},
+    };
+    return Z[zone % 4];
   }
   void drawObj(lgfx::LGFXBase& g, const Obj& o) const {
+    const Zone& Z = zoneLook();
     float l = o.lane * 2.2f, sx, sy, s;
+    art::Fx fx; fx.tint = Z.tint; fx.amount = Z.amount;
+    if (o.z > 45) { fx.tint = rgb(Z.skyB[0], Z.skyB[1], Z.skyB[2]); fx.amount = (int)(clampf((o.z - 45) / 50, 0, 1) * 180); }
     switch (o.k) {
-      case HURDLE: slab(g, l, 0, 0.85f, 1.0f, o.z - 0.3f, 0.6f, rgb(255, 72, 0), rgb(255, 182, 85)); proj(l, 0.5f, o.z - 0.3f, sx, sy, s); g.fillRect(sx - s, sy - 0.1f * s, 2 * s, 0.22f * s, 0xFFFF); break;
-      case HIGH_BAR:
-        slab(g, l - 0.95f, 0, 2.6f, 0.08f, o.z, 0.2f, rgb(145, 145, 170), 0xFFFF); slab(g, l + 0.95f, 0, 2.6f, 0.08f, o.z, 0.2f, rgb(145, 145, 170), 0xFFFF);
-        slab(g, l, 1.15f, 2.4f, 1.0f, o.z, 0.3f, rgb(255, 218, 0), rgb(255, 255, 170)); proj(l, 1.8f, o.z, sx, sy, s); g.fillTriangle(sx - 0.4f * s, sy - 0.25f * s, sx + 0.4f * s, sy - 0.25f * s, sx, sy + 0.4f * s, 0); break;
-      case BLOCK: slab(g, l, 0, 2.9f, 1.02f, o.z - 2.2f, 4.4f, rgb(0, 72, 170), rgb(110, 182, 255)); proj(l, 2.1f, o.z - 2.2f, sx, sy, s); g.fillRect(sx - 0.7f * s, sy - 0.4f * s, 1.4f * s, 0.8f * s, rgb(182, 218, 255)); break;
-      case COIN: { float cx = l; if (magnet > 0 && o.z < 12) cx += (x * 2.2f - l) * (1 - clampf(o.z / 12, 0, 1)); proj(cx, o.y, o.z, sx, sy, s); g.fillCircle(sx, sy, 0.3f * s + 1, rgb(255, 182, 0)); g.fillCircle(sx, sy, 0.17f * s, rgb(255, 255, 85)); break; }
-      default: proj(l, o.y, o.z, sx, sy, s); g.fillCircle(sx, sy, 0.5f * s + 1, o.k == SHIELD ? rgb(0, 182, 255) : rgb(255, 0, 85)); label(g, o.k == SHIELD ? "S" : "M", sx, sy, clampf(s / 16, 1, 4), 0xFFFF); break;
+      case HURDLE: proj(l, 0, o.z, sx, sy, s); art::at(SPR_HURDLE, sx, sy, s, fx); break;
+      case HIGH_BAR: proj(l, 0, o.z, sx, sy, s); art::at(SPR_BAR, sx, sy, s, fx); break;
+      case BLOCK: {                                    // 公車。不在正前方時，畫看得到側面的圖片
+        proj(l, 0, o.z - 2.2f, sx, sy, s);
+        float off = l - camX;
+        fx.mirror = off > 0;
+        art::at(SPR_BUS0_0 + (o.id % 3) * 2 + (fabsf(off) > 1.2f), sx, sy, fminf(s, 70), fx); break;
+      }
+      case COIN: {
+        float cx = l; if (magnet > 0 && o.z < 12) cx += (x * 2.2f - l) * (1 - clampf(o.z / 12, 0, 1));
+        proj(cx, o.y, o.z, sx, sy, s); art::at(SPR_COIN_0 + (((int)(t * 9) + o.id) & 3), sx, sy, s, fx); break;
+      }
+      default: proj(l, o.y, o.z, sx, sy, s); art::at(o.k == SHIELD ? SPR_SHIELD : SPR_MAGNET, sx, sy, s, fx); break;
     }
   }
   void drawMe(lgfx::LGFXBase& g) const {
-    float sx, sy, s, gx, gy; proj(x * 2.2f, 0, 0, gx, gy, s); g.fillEllipse(gx, gy, 0.5f * s, 0.13f * s, rgb(36, 36, 0));
+    float sx, sy, s, gx, gy; proj(x * 2.2f, 0, 0, gx, gy, s);
+    art::panel(gx - 0.5f * s, gy - 0.12f * s, s, 0.26f * s, 0.13f * s, 0, 90);   // 影子
     if (inv > 0 && ((int)(t * 16) & 1)) return;
     proj(x * 2.2f, y, 0, sx, sy, s);
-    uint16_t shirt = rgb(255, 36, 85), skin = rgb(255, 182, 170), pant = rgb(0, 36, 170), hair = rgb(72, 36, 0);
-    if (slide > 0) { g.fillRoundRect(sx - 0.45f * s, sy - 0.55f * s, 0.9f * s, 0.5f * s, 5, shirt); g.fillCircle(sx, sy - 0.6f * s, 0.23f * s, hair); }
-    else {
-      float a = y > 0 ? 0.8f : sinf(dist * 1.6f);
-      g.fillRect(sx - 0.28f * s, sy - 0.65f * s, 0.22f * s, (0.62f - 0.22f * (a > 0 ? a : 0)) * s, pant); g.fillRect(sx + 0.06f * s, sy - 0.65f * s, 0.22f * s, (0.62f - 0.22f * (a < 0 ? -a : 0)) * s, pant);
-      g.fillRoundRect(sx - 0.34f * s, sy - 1.35f * s, 0.68f * s, 0.75f * s, 4, shirt);
-      g.fillCircle(sx - 0.43f * s, sy - (1.0f + 0.15f * a) * s, 0.12f * s, skin); g.fillCircle(sx + 0.43f * s, sy - (1.0f - 0.15f * a) * s, 0.12f * s, skin);
-      g.fillCircle(sx, sy - 1.62f * s, 0.27f * s, hair); g.fillRect(sx - 0.26f * s, sy - 1.6f * s, 0.52f * s, 0.1f * s, rgb(255, 218, 0));
-    }
-    if (shield) { g.drawCircle(sx, sy - 0.8f * s, 1.15f * s, rgb(0, 218, 255)); g.drawCircle(sx, sy - 0.8f * s, 1.15f * s + 1, rgb(0, 218, 255)); }
+    int id = slide > 0 ? SPR_SLIDE : y > 0.05f ? SPR_JUMP : SPR_RUN_0 + (int)(dist * 1.5f) % 6;
+    art::at(id, sx, sy + 0.17f * s, s);
+    if (shield) art::ring(sx, sy - 0.8f * s, 1.15f * s, 2.5f, rgb(60, 210, 255), 220);
   }
 };

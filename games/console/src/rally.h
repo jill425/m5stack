@@ -3,6 +3,7 @@
 //  這個檔案不讀硬體：輸入用 Input 傳進來，聲音和震動用 events 傳出去。
 // ============================================================
 #pragma once
+#include <string.h>
 #include "gfx.h"
 
 namespace rally {
@@ -333,6 +334,16 @@ class Race {
   }
 
   // ---------- 畫面 ----------
+  struct Look { uint8_t skyT[3], skyB[3], far[3], near[3], grassA[3], grassB[3], roadA[3], roadB[3], edgeA[3], edgeB[3]; int tree, dark; };
+  static const Look& look(int st) {
+    static const Look L[NSTAGE] = {
+      {{66, 150, 238}, {196, 228, 250}, {130, 172, 196}, {58, 128, 96}, {82, 168, 70}, {72, 154, 62}, {118, 112, 104}, {110, 104, 97}, {245, 245, 245}, {205, 60, 50}, SPR_PINE, 0},
+      {{240, 128, 72}, {255, 214, 140}, {214, 120, 70}, {176, 86, 40}, {236, 180, 104}, {224, 166, 94}, {150, 116, 92}, {141, 108, 86}, {250, 240, 220}, {215, 70, 40}, SPR_CACTUS, 0},
+      {{120, 165, 235}, {222, 232, 250}, {176, 200, 232}, {150, 178, 214}, {246, 248, 252}, {232, 238, 248}, {160, 176, 198}, {150, 166, 188}, {240, 60, 60}, {250, 250, 250}, SPR_SNOWPINE, 0},
+      {{6, 8, 26}, {30, 34, 84}, {22, 30, 66}, {12, 20, 44}, {14, 42, 30}, {10, 34, 24}, {70, 70, 84}, {62, 62, 76}, {250, 214, 60}, {120, 104, 40}, SPR_PINE, 150},
+    };
+    return L[st];
+  }
   struct Proj { float x, y, w; };
   Proj project(int i, float cx, float cy, float acc) const {
     float z = i * SEG - pos;
@@ -340,22 +351,27 @@ class Race {
     float s = 200.0f / z;
     return {SW / 2 + (acc - cx) * s, HORIZON + (cy - hy[i]) * s, ROAD_HALF * s};
   }
+  // 遠的東西加上天空的顏色
+  float fogOf(int n) const { float v = info().view; return clampf((n - v * 0.3f) / (v * 0.7f), 0, 1) * 0.8f; }
 
   void drawWorld(lgfx::LGFXBase& g) const {
     const StageInfo& s = info();
+    const Look& L = look(stage);
+    static const uint8_t WHITE[3] = {255, 255, 255};
     int base = (int)(pos / SEG);
     if (base > s.segs - 3) base = s.segs - 3;
     float f = clampf(pos / SEG - base, 0, 1);
     float ground = hy[base] + (hy[base + 1] - hy[base]) * f;
     float cy = ground + 2.2f, cx = x * ROAD_HALF;
 
-    g.fillRect(0, 0, SW, 56, s.sky);
-    g.fillRect(0, 56, SW, 90, s.sky2);
-    int h = (int)(heading * 0.35f);              // 遠山跟著轉彎移動
-    for (int i = -1; i < 6; i++) {
-      int m = (((i * 80 - h) % 480) + 480) % 480 - 80;
-      g.fillTriangle(m - 70, 150, m, 62 + ((i + 6) % 3) * 9, m + 70, 150, s.hills);
+    art::vgrad(0, 150, L.skyT, L.skyB);
+    if (L.dark) for (int i = 0; i < 40; i++) {     // 星星
+      uint32_t h = (i + 3) * 2654435761u;
+      art::blend((((h >> 4) % 480 - (int)(heading * 0.1f)) % 480 + 480) % 480 - 80, (h >> 14) % 100, 0xFFFF, 90 + (h >> 24) % 160);
     }
+    art::ridge(heading * 0.2f, 98, 40, 150, tone(L.far, L.skyB, 0.35f));    // 遠山跟著轉彎移動
+    art::ridge(heading * 0.35f + 170, 104, 26, 150, tone(L.near, L.skyB, 0.2f));
+    g.fillRect(0, 140, SW, SH - 140, tone(L.grassB, L.skyB, 0.8f));
 
     // 從近畫到遠。被山坡擋住的路不畫。
     static const int MAXV = 62;
@@ -370,21 +386,19 @@ class Race {
       pr[n] = b; vis[n] = b.y < clip;
       if (vis[n]) {
         bool alt = (i / 2) & 1;
-        uint16_t gr = alt ? s.grassA : s.grassB, rd = alt ? s.roadA : s.roadB, ed = alt ? s.edge : rgb(110, 110, 85);
+        float fog = fogOf(n);
+        uint16_t gr = tone(alt ? L.grassA : L.grassB, L.skyB, fog), rd = tone(alt ? L.roadA : L.roadB, L.skyB, fog);
+        uint16_t ed = tone(alt ? L.edgeA : L.edgeB, L.skyB, fog), mid = tone(WHITE, L.skyB, fog);
         if (i == s.segs - 20) rd = 0xFFFF;       // 終點線
         int y0 = b.y < 0 ? 0 : (int)b.y;
         float den = a.y - b.y;
         for (int y = y0; y < clip; y++) {
           float t = den > 0.01f ? clampf((y - b.y) / den, 0, 1) : 0;
-          float mx = b.x + (a.x - b.x) * t, w = b.w + (a.w - b.w) * t;
-          int l = (int)clampf(mx - w, -1, SW), r = (int)clampf(mx + w, -1, SW), e = (int)(w * 0.09f) + 1;
-          g.drawFastHLine(0, y, SW, gr);
-          if (r > l) {
-            g.drawFastHLine(l - e, y, r - l + 2 * e, ed);
-            g.drawFastHLine(l, y, r - l, rd);
-            int d = (int)(w * 0.025f) + 1;               // 中央的虛線
-            if (i % 3 == 0 && mx > d && mx < SW - d) g.drawFastHLine(mx - d, y, 2 * d, 0xFFFF);
-          }
+          float mx = b.x + (a.x - b.x) * t, w = b.w + (a.w - b.w) * t, e = w * 0.09f + 1;
+          art::hline(0, y, SW, gr);
+          art::span(y, mx - w - e, mx + w + e, ed);
+          art::span(y, mx - w, mx + w, rd);
+          if (i % 3 == 0) { float d = w * 0.025f + 0.6f; art::span(y, mx - d, mx + d, mid); }     // 中央的虛線
         }
         clip = y0;
       }
@@ -396,146 +410,120 @@ class Race {
       int i = base + k + 1;
       const Proj& p = pr[k];
       float m = p.w / ROAD_HALF;                 // 1 公尺有幾個像素
+      art::Fx fx;
+      if (L.dark) { fx.tint = rgb(4, 8, 30); fx.amount = L.dark; }
+      else { fx.tint = rgb(L.skyB[0], L.skyB[1], L.skyB[2]); fx.amount = (int)(fogOf(k) * 255); }
       for (int side = -1; side <= 1; side += 2) {
         uint32_t hsh = (i * 7919u + (side > 0 ? 104729u : 0)) * 2654435761u >> 16;
-        if (hsh % 5 == 0) tree(g, p.x + side * (ROAD_HALF + 2.5f + hsh % 7) * m, p.y, m, s);
+        float tx = p.x + side * (ROAD_HALF + 2.5f + hsh % 7) * m;
+        if (hsh % 5 == 0 && tx > -90 && tx < SW + 90 && m > 0.7f && m < 70) art::at(L.tree, tx, p.y, m * (0.62f + (hsh >> 3) % 4 * 0.06f), fx);
       }
       if (i == s.segs - 20) {                    // 終點門
-        g.fillRect(p.x - p.w * 1.2f, p.y - 5.2f * m, p.w * 2.4f, 1.1f * m + 1, rgb(255, 0, 0));
+        g.fillRect(p.x - p.w * 1.2f, p.y - 5.2f * m, p.w * 2.4f, 1.1f * m + 1, rgb(230, 40, 40));
         g.fillRect(p.x - p.w * 1.2f, p.y - 5.2f * m, 0.3f * m + 1, 5.2f * m, 0xFFFF);
         g.fillRect(p.x + p.w * 1.2f, p.y - 5.2f * m, 0.3f * m + 1, 5.2f * m, 0xFFFF);
       }
+      if (L.dark) fx.amount = 40;
       for (int c = 0; c < nc; c++) if (co[c].from == i || (i > co[c].from && i < co[c].to && (i - co[c].from) % 4 == 0)) {
-        float bx = p.x - co[c].dir * (ROAD_HALF + 1.0f) * m;   // 彎道外側的箭頭牌
-        float q = 0.9f * m;
-        if (q < 2 || q > 60) continue;
-        g.fillRect(bx - q, p.y - 2.2f * q, 2 * q, 1.4f * q, rgb(255, 0, 0));
-        float d = co[c].dir * q * 0.6f, my = p.y - 1.5f * q;
-        g.fillTriangle(bx + d, my, bx - d, my - q * 0.5f, bx - d, my + q * 0.5f, 0xFFFF);
+        float bx = p.x - co[c].dir * (ROAD_HALF + 1.4f) * m;   // 彎道外側的箭頭牌
+        if (m < 1.6f || m > 70) continue;
+        art::at(co[c].dir < 0 ? SPR_SIGN_L : SPR_SIGN_R, bx, p.y, m * 1.15f, fx);
       }
     }
   }
 
-  void tree(lgfx::LGFXBase& g, float x0, float y, float m, const StageInfo& s) const {
-    if (x0 < -60 || x0 > SW + 60 || m > 60) return;
-    float h = 4.2f * m, w = 1.4f * m;
-    if (stage == 1) {                            // 仙人掌
-      g.fillRect(x0 - w * 0.2f, y - h * 0.7f, w * 0.4f + 1, h * 0.7f, s.tree);
-      g.fillRect(x0 - w * 0.7f, y - h * 0.5f, w * 1.4f + 1, w * 0.3f + 1, s.tree);
-      return;
-    }
-    g.fillRect(x0 - w * 0.12f, y - h * 0.25f, w * 0.24f + 1, h * 0.25f, rgb(110, 72, 0));
-    g.fillTriangle(x0 - w, y - h * 0.2f, x0 + w, y - h * 0.2f, x0, y - h, s.tree);
-    if (stage == 2) g.fillTriangle(x0 - w * 0.4f, y - h * 0.68f, x0 + w * 0.4f, y - h * 0.68f, x0, y - h, 0xFFFF);
-  }
-
   void drawCar(lgfx::LGFXBase& g) const {
-    int cx = SW / 2 + (int)(last.steer * 9), cy = 190, lean = (int)(last.steer * 4);
+    int cx = SW / 2 + (int)(last.steer * 9), cy = 186;
     if (offroad() && v > 3) cy += ((int)(clock * 40)) & 1 ? 2 : -1;
     if ((offroad() || skid) && v > 3) for (int i = 0; i < 6; i++) {
       int k = (int)(clock * 60) * 13 + i * 37;
-      g.fillCircle(cx + (i & 1 ? 26 : -26) + k % 13 - 6, cy + 2 - k % 11, 3 + k % 4, rgb(182, 182, 170));
+      art::disc(cx + (i & 1 ? 34 : -34) + k % 13 - 6, cy - 2 - k % 11, 4 + k % 5, rgb(214, 204, 186), 130);
     }
-    if (boost > 0) { g.fillTriangle(cx - 16, cy - 2, cx - 8, cy - 2, cx - 12, cy + 10, rgb(255, 180, 0)); g.fillTriangle(cx + 8, cy - 2, cx + 16, cy - 2, cx + 12, cy + 10, rgb(255, 180, 0)); }
-    g.fillRect(cx - 28, cy - 12, 10, 14, 0);     // 輪胎
-    g.fillRect(cx + 18, cy - 12, 10, 14, 0);
-    g.fillRoundRect(cx - 27, cy - 24, 54, 20, 4, rgb(0, 72, 255));
-    g.fillRoundRect(cx - 19 + lean, cy - 39, 38, 18, 5, rgb(0, 72, 255));
-    g.fillRect(cx - 15 + lean, cy - 36, 30, 11, rgb(36, 72, 85));
-    g.fillRect(cx - 24 + lean, cy - 43, 48, 4, rgb(255, 218, 0));
-    g.fillRect(cx - 3, cy - 24, 6, 13, 0xFFFF);
-    uint16_t br = last.brake ? rgb(255, 0, 0) : rgb(145, 0, 0);
-    g.fillRect(cx - 25, cy - 20, 9, 5, br);
-    g.fillRect(cx + 16, cy - 20, 9, 5, br);
+    int fr = (int)lroundf(clampf(last.steer * 2.4f, -2, 2)) + 2;
+    art::put((last.brake ? SPR_CARB_0 : SPR_CAR_0) + fr, cx, cy, 1);
+    if (boost > 0) for (int sd = -1; sd <= 1; sd += 2) {
+      int fl = ((int)(clock * 50)) & 3;
+      art::disc(cx + sd * 15, cy - 3, 5 + fl, rgb(255, 140, 20), 210); art::disc(cx + sd * 15, cy - 3, 2.5f + fl * 0.5f, rgb(255, 240, 160), 240);
+    }
   }
 
-  static void box(lgfx::LGFXBase& g, const char* t, int cx, int cy, float sz, uint16_t c) {
-    g.setTextDatum(middle_center);
-    g.setTextSize(sz);
-    int w = g.textWidth(t) + 8;
-    g.fillRect(cx - w / 2, cy - (int)(sz * 5) - 1, w, (int)(sz * 10) + 2, 0);
-    g.setTextColor(c);
-    g.drawString(t, cx, cy);
+  // 傳給 iPad 的訊息是英文。Core2 的畫面顯示中文。
+  static const char* zh(const char* m) {
+    static const char* T[][2] = {{"PERFECT START", "完美起跑"}, {"PERFECT", "完美換檔"}, {"TOO EARLY", "太早換檔"}, {"TOO LATE", "太晚換檔"},
+      {"OVER-REV!", "轉速太高！"}, {"GOOD DOWNSHIFT", "降檔成功"}, {"ENGINE HOT", "引擎過熱"}, {"FALSE START", "偷跑"}};
+    for (auto& t : T) if (!strcmp(m, t[0])) return t[1];
+    return m;
   }
 
   void drawHud(lgfx::LGFXBase& g) const {
+    const uint16_t YEL = rgb(255, 208, 40), GRN = rgb(60, 230, 120), RED = rgb(255, 84, 60), CYAN = rgb(60, 210, 255), DIM = rgb(70, 78, 110);
     char b[24];
+    art::panel(4, 4, 86, 32, 9, HUD_INK, 190);
     snprintf(b, sizeof(b), "%d:%04.1f", (int)time / 60, fmodf(time, 60));
-    box(g, b, 44, 12, 2, 0xFFFF);
-    snprintf(b, sizeof(b), "%3d", (int)(v * 3.6f));
-    box(g, b, 280, 14, 2.5f, 0xFFFF);
-    g.setTextSize(1); g.setTextColor(0xFFFF, 0); g.drawString("km/h", 280, 34);
-    // 路程
-    g.fillRect(4, 28, 80, 4, 0);
-    g.fillRect(4, 28, 80 * clampf(pos / length(), 0, 1), 4, rgb(255, 218, 0));
+    label(g, b, 47, 17, 2, 0xFFFF);
+    g.fillRect(12, 29, 70, 2, DIM);                           // 路程
+    g.fillRect(12, 29, 70 * clampf(pos / length(), 0, 1), 2, YEL);
+    art::panel(222, 4, 94, 36, 9, HUD_INK, 190);
+    snprintf(b, sizeof(b), "%d", (int)(v * 3.6f));
+    label(g, b, 278, 22, 3, 0xFFFF, middle_right);
+    label(g, "km/h", 311, 28, 1, rgb(170, 182, 215), middle_right);
 
     // 路書
     const Corner* c = nextCorner();
     if (phase == DRIVE && c && c->from * SEG - pos < noteDist()) {
       bool ok = gear > 0 && gear <= c->gear && v * 3.6f <= TOP_KMH[c->gear] * 1.05f;
-      uint16_t col = ok ? rgb(0, 255, 0) : rgb(255, 72, 0);
-      g.fillRoundRect(112, 4, 96, 44, 6, 0);
-      g.drawRoundRect(112, 4, 96, 44, 6, col);
-      int ax = c->dir < 0 ? 136 : 184, d = c->dir * 14;
-      g.fillTriangle(ax + d, 26, ax - d / 3, 12, ax - d / 3, 40, col);
+      uint16_t col = ok ? GRN : RED;
+      art::panel(110, 4, 100, 46, 11, col); art::panel(113, 7, 94, 40, 8, HUD_INK);
+      int ax = c->dir < 0 ? 134 : 186, d = c->dir;
+      g.drawWideLine(ax - d * 6, 15, ax + d * 8, 27, 2.6f, col); g.drawWideLine(ax + d * 8, 27, ax - d * 6, 39, 2.6f, col);
       snprintf(b, sizeof(b), "%d", c->gear);
-      g.setTextDatum(middle_center); g.setTextSize(5); g.setTextColor(col);
-      g.drawString(b, c->dir < 0 ? 180 : 140, 27);
+      label(g, b, c->dir < 0 ? 180 : 140, 28, 3, col);
     }
     if (splitT > 0 && nSplit > 0 && bestSplits[nSplit - 1] > 0) {
       float d = splits[nSplit - 1] - bestSplits[nSplit - 1];
       snprintf(b, sizeof(b), "%+.2f", d);
-      box(g, b, 160, 64, 2, d <= 0 ? rgb(0, 255, 0) : rgb(255, 72, 0));
+      chip(g, b, 160, 68, 2, d <= 0 ? GRN : RED);
     }
     if (phase == COUNTDOWN) {
-      g.fillRoundRect(100, 58, 120, 40, 8, 0);
-      for (int i = 0; i < 3; i++) g.fillCircle(126 + i * 34, 78, 13, i < lights ? rgb(255, 0, 0) : rgb(72, 72, 85));
-      box(g, trans == T_HGATE ? "At GO: push to gear 1" : trans == T_SEQ ? "At GO: push UP" : "Turn Core2 to steer. Hold the screen: brake.", 160, 112, 1, 0xFFFF);
+      art::panel(100, 58, 120, 40, 14, HUD_INK, 225);
+      for (int i = 0; i < 3; i++) art::disc(126 + i * 34, 78, 12, i < lights ? rgb(255, 40, 30) : DIM);
+      chip(g, trans == T_HGATE ? "開始時：推到 1 檔" : trans == T_SEQ ? "開始時：搖桿向上推" : "轉動 Core2 轉彎。按住螢幕：煞車", 160, 114, 1, 0xFFFF);
     }
-    if (msgT > 0) {
-      bool good = msg[0] == 'P' || msg[0] == 'G';
-      box(g, msg, 160, 90, 2, good ? rgb(255, 218, 0) : rgb(255, 72, 0));
-    }
+    if (msgT > 0) chip(g, zh(msg), 160, 94, 2, msg[0] == 'P' || msg[0] == 'G' ? YEL : RED);
 
     // 儀表板：轉速、檔位、引擎
-    g.fillRect(0, 204, SW, 36, 0);
+    g.fillRect(0, 204, SW, 36, HUD_INK);
     for (int i = 0; i < 25; i++) {
       float r = (i + 1) / 25.0f;
-      uint16_t col = r > SWEET_HI ? rgb(255, 0, 0) : (r >= SWEET_LO ? rgb(0, 218, 255) : (r > 0.6f ? rgb(255, 218, 0) : rgb(0, 218, 0)));
+      uint16_t col = r > SWEET_HI ? RED : (r >= SWEET_LO ? CYAN : (r > 0.6f ? YEL : GRN));
       int h = 8 + i / 2;
-      if (rev >= r - 0.02f) g.fillRect(6 + i * 7, 228 - h, 5, h, col);
-      else g.drawRect(6 + i * 7, 228 - h, 5, h, rgb(72, 72, 85));
+      g.fillRoundRect(6 + i * 7, 228 - h, 5, h, 1, rev >= r - 0.02f ? col : rgb(40, 46, 76));
     }
-    g.fillRect(6, 232, 173, 4, rgb(72, 0, 0));
-    g.fillRect(6, 232, 1.73f * engine, 4, limp > 0 ? rgb(255, 0, 0) : rgb(0, 218, 0));
+    g.fillRoundRect(6, 232, 173, 4, 2, rgb(70, 24, 30));
+    if (engine > 1) g.fillRoundRect(6, 232, 1.73f * engine, 4, 2, limp > 0 ? RED : GRN);
     if (gear) snprintf(b, sizeof(b), "%d", gear); else snprintf(b, sizeof(b), "N");
-    g.setTextDatum(middle_center);
-    g.setTextSize(4);
-    g.setTextColor(sweet() ? rgb(0, 218, 255) : (limiter() ? rgb(255, 0, 0) : 0xFFFF));
-    g.drawString(b, 204, 223);
+    label(g, b, 204, 223, 3, sweet() ? CYAN : (limiter() ? RED : 0xFFFF));
     drawGate(g, 270, 222);
   }
 
   void drawGate(lgfx::LGFXBase& g, int cx, int cy) const {
-    uint16_t line = rgb(110, 110, 85);
-    if (trans == T_AUTO) { box(g, "AUTO", cx, cy, 2, 0xFFFF); return; }
+    const uint16_t line = rgb(90, 98, 130), YEL = rgb(255, 208, 40);
+    if (trans == T_AUTO) { label(g, "自動", cx, cy, 2, rgb(170, 182, 215)); return; }
     if (trans == T_HGATE) {
       g.drawFastHLine(cx - 24, cy, 49, line);
-      for (int i = 0; i < 3; i++) g.drawFastVLine(cx - 24 + i * 24, cy - 11, 23, line);
+      for (int i = 0; i < 3; i++) g.drawFastVLine(cx - 24 + i * 24, cy - 9, 19, line);
       char b[2] = {0, 0};
-      g.setTextSize(1);
       for (int k = 1; k <= 6; k++) {
-        int kx = cx - 24 + (k - 1) / 2 * 24, ky = cy + (k & 1 ? -11 : 11);
-        g.fillCircle(kx, ky, 6, k == gear ? rgb(255, 218, 0) : 0);
+        int kx = cx - 24 + (k - 1) / 2 * 24, ky = cy + (k & 1 ? -9 : 9);
+        art::disc(kx, ky, 7.5f, k == gear ? YEL : HUD_INK);
         b[0] = '0' + k;
-        g.setTextColor(k == gear ? 0 : 0xFFFF);
-        g.drawString(b, kx, ky);
+        label(g, b, kx, ky + 1, 1, k == gear ? HUD_INK : 0xFFFF);
       }
     } else {
-      g.fillTriangle(cx, cy - 14, cx - 9, cy - 4, cx + 9, cy - 4, last.sy < -0.5f ? rgb(255, 218, 0) : line);
-      g.fillTriangle(cx, cy + 14, cx - 9, cy + 4, cx + 9, cy + 4, last.sy > 0.5f ? rgb(255, 218, 0) : line);
+      g.fillTriangle(cx, cy - 14, cx - 9, cy - 4, cx + 9, cy - 4, last.sy < -0.5f ? YEL : line);
+      g.fillTriangle(cx, cy + 14, cx - 9, cy + 4, cx + 9, cy + 4, last.sy > 0.5f ? YEL : line);
     }
-    g.fillCircle(cx + last.sx * 28, cy + last.sy * 12, 3, rgb(255, 0, 0));
+    art::disc(cx + last.sx * 28, cy + last.sy * 12, 3, rgb(255, 60, 50));
   }
 };
 
