@@ -32,7 +32,9 @@ using rally::NSTAGE;
 using rally::NSPLIT;
 using rally::Trans;
 
-M5Canvas cv(&M5.Display);
+M5Canvas cv(&M5.Display);               // 遊戲的畫面：256 色，速度快
+M5Canvas ui(&M5.Display);               // 選單的畫面：65536 色，有平滑的字和圖片
+M5Canvas bg(&ui);                       // 選單的背景圖
 Preferences prefs;
 Joystick2 joy;
 StickMap stickMap;
@@ -44,10 +46,11 @@ RunGame runner;
 
 enum GameId { G_RACE, G_SPACE, G_SNOW, G_RUN, NGAME };
 Game* const GAMES[NGAME] = {nullptr, &space, &snow, &runner};
-const char* const GNAME[NGAME] = {"RACE", "SPACE", "SNOWMAN", "RUN"};
-const char* const LEVELS[] = {"EASY", "NORMAL", "HARD"};
-const char* const GEARS[] = {"H-GATE 1-6", "UP / DOWN", "AUTO"};
-const char* const IPADS[] = {"AUTO", "ON", "OFF"};
+const char* const GNAME[NGAME] = {"打檔賽車", "太空射擊", "打雪人", "無限跑酷"};
+const char* const LEVELS[] = {"簡單", "普通", "困難"};
+const char* const GEARS[] = {"H 型 1 到 6 檔", "上推下推", "自動換檔"};
+const char* const IPADS[] = {"自動", "開", "關"};
+const char* const STAGES[] = {"森林", "沙漠", "雪地", "夜晚"};
 
 // 數字也會傳給 iPad。修改時，web/app.js 也要一起改
 enum Mode { MENU, SETUP, PLAY, PAUSED, RESULT, LINK, READY, SETTINGS };
@@ -82,7 +85,6 @@ const uint16_t YEL = rgb(255, 218, 0), ORG = rgb(255, 72, 0), GRN = rgb(0, 255, 
 float tiltX();
 float tiltY();
 void  publishState();
-void  drawIcon(int g, int cx, int cy);
 
 bool stickOn() { return joy.connected() && stickMap.valid(); }
 bool onIpad()  { return cfg.ipad != 2 && cast.connected(); }
@@ -208,27 +210,75 @@ void readInput() {
 }
 
 // ---------------------------------------------------------------
-//  共用的畫面
+//  選單的畫面：背景圖和字型在 assets/，由 tools/ui_art/build.py 產生
 // ---------------------------------------------------------------
-void header(const char* title) {
-  cv.fillScreen(0);
-  cv.fillRect(0, 0, SW, 26, DRK);
-  label(cv, title, 8, 14, 2, YEL, middle_left);
-  uint16_t j = stickOn() ? GRN : rgb(110, 110, 110), p = cast.connected() ? GRN : rgb(110, 110, 110);
-  cv.fillCircle(226, 8, 4, j); cv.fillRect(225, 10, 3, 7, j); cv.fillRect(219, 17, 15, 4, j);         // 搖桿
-  cv.drawRoundRect(246, 4, 22, 17, 3, p); cv.fillRect(249, 7, 16, 11, p);                               // iPad
-  char b[8];
-  if (battery >= 0) { snprintf(b, sizeof(b), "%d%%", battery); label(cv, b, SW - 6, 14, 1, GRY, middle_right); }
+#define ASSET(name) \
+  extern const uint8_t name##_a[] asm("_binary_assets_" #name "_start"); \
+  extern const uint8_t name##_b[] asm("_binary_assets_" #name "_end");
+ASSET(menu_jpg) ASSET(race_jpg) ASSET(space_jpg) ASSET(snow_jpg) ASSET(run_jpg) ASSET(settings_jpg) ASSET(plain_jpg)
+ASSET(font13_vlw) ASSET(font18_vlw) ASSET(font28_vlw)
+struct Asset { const uint8_t *a, *b; };
+enum Back { B_RACE, B_SPACE, B_SNOW, B_RUN, B_MENU, B_SETTINGS, B_PLAIN };
+const Asset BACKS[] = {{race_jpg_a, race_jpg_b}, {space_jpg_a, space_jpg_b}, {snow_jpg_a, snow_jpg_b}, {run_jpg_a, run_jpg_b},
+                       {menu_jpg_a, menu_jpg_b}, {settings_jpg_a, settings_jpg_b}, {plain_jpg_a, plain_jpg_b}};
+const Asset FONT_DATA[] = {{font13_vlw_a, font13_vlw_b}, {font18_vlw_a, font18_vlw_b}, {font28_vlw_a, font28_vlw_b}};
+enum FontSize { S13, S18, S28 };
+lgfx::PointerWrapper fontSrc[3];
+lgfx::VLWfont smooth[3];
+const uint16_t DIM = rgb(170, 182, 215), INK = rgb(16, 18, 32);
+
+void setupUi() {
+  ui.setColorDepth(16); ui.setPsram(true); ui.createSprite(SW, SH);
+  bg.setColorDepth(16); bg.setPsram(true); bg.createSprite(SW, SH);
+  for (int i = 0; i < 3; i++) { fontSrc[i].set(FONT_DATA[i].a, FONT_DATA[i].b - FONT_DATA[i].a); smooth[i].loadFont(&fontSrc[i]); }
 }
+// 平滑的字。畫完要換回內建字型，遊戲的畫面才不會變
+void say(M5Canvas& g, const char* s, int x, int y, FontSize f, uint16_t c, textdatum_t d = middle_center) {
+  g.setFont(&smooth[f]);
+  label(g, s, x, y, 1, c, d);
+  g.setFont(&fonts::Font0);
+}
+void say(const char* s, int x, int y, FontSize f, uint16_t c, textdatum_t d = middle_center) { say(ui, s, x, y, f, c, d); }
+uint16_t mix(uint16_t a, uint16_t b, float k) {
+  int r = (a >> 11) + ((b >> 11) - (a >> 11)) * k, g = ((a >> 5) & 63) + (((b >> 5) & 63) - ((a >> 5) & 63)) * k, l = (a & 31) + ((b & 31) - (a & 31)) * k;
+  return r << 11 | g << 5 | l;
+}
+// 平滑的圓角外框
+void frameBox(int x, int y, int w, int h, int r, int t, uint16_t c) {
+  ui.fillRect(x + r, y, w - 2 * r, t, c); ui.fillRect(x + r, y + h - t, w - 2 * r, t, c);
+  ui.fillRect(x, y + r, t, h - 2 * r, c); ui.fillRect(x + w - t, y + r, t, h - 2 * r, c);
+  for (int j = 0; j < r; j++) for (int i = 0; i < r; i++) {
+    float d = sqrtf((r - i - 0.5f) * (r - i - 0.5f) + (r - j - 0.5f) * (r - j - 0.5f));
+    float k = clampf(r - d + 0.5f, 0, 1) * clampf(d - (r - t) + 0.5f, 0, 1);
+    if (k <= 0) continue;
+    const int px[] = {x + i, x + w - 1 - i}, py[] = {y + j, y + h - 1 - j};
+    for (int a : px) for (int b : py) ui.drawPixel(a, b, mix(ui.readPixel(a, b), c, k));
+  }
+}
+void arrow(int x, int y, int dir, uint16_t c) { ui.drawWideLine(x - 3 * dir, y - 6, x + 3 * dir, y, 1.6f, c); ui.drawWideLine(x + 3 * dir, y, x - 3 * dir, y + 6, 1.6f, c); }
+
+void header(const char* title, Back back) {
+  static int shown = -1;
+  if (shown != back) { shown = back; bg.drawJpg(BACKS[back].a, BACKS[back].b - BACKS[back].a, 0, 0); }
+  bg.pushSprite(0, 0);
+  say(title, 10, 15, S18, TFT_WHITE, middle_left);
+  uint16_t j = stickOn() ? rgb(60, 230, 120) : rgb(90, 98, 130), p = cast.connected() ? rgb(60, 230, 120) : rgb(90, 98, 130);
+  ui.fillSmoothCircle(222, 9, 4, j); ui.fillRect(221, 11, 3, 6, j); ui.fillSmoothRoundRect(214, 17, 17, 5, 2, j);                                // 搖桿
+  ui.fillSmoothRoundRect(241, 5, 23, 17, 3, p); ui.fillRect(244, 8, 17, 11, rgb(16, 20, 44)); ui.fillRect(262, 11, 1, 5, rgb(16, 20, 44));   // iPad
+  if (battery >= 0) {
+    char b[8]; snprintf(b, sizeof(b), "%d%%", battery);
+    say(b, SW - 8, 14, S13, battery > 15 ? DIM : ORG, middle_right);
+  }
+}
+// 說明文字，位置對齊下方的 3 顆觸控鍵
+void keys(const char* a, const char* b = "B 小聲", const char* c = "C 大聲") { say(a, 54, 228, S13, DIM); say(b, 160, 228, S13, DIM); say(c, 266, 228, S13, DIM); }
 bool hit(int x, int y, int w, int h) { return tapUp && touchX >= x && touchX < x + w && touchY >= y && touchY < y + h; }
-void rowBox(int i, const char* name, const char* value, bool on = true) {
+void rowBox(int i, const char* name, const char* value, bool on = true, bool arrows = true) {
   int y = 32 + i * 42;
-  cv.fillRoundRect(6, y, 308, 38, 6, DRK);
-  if (stickOn() && row == i) cv.drawRoundRect(6, y, 308, 38, 6, YEL);
-  label(cv, name, 14, y + 20, 1, GRY, middle_left);
-  uint16_t c = on ? TFT_WHITE : rgb(110, 110, 110);
-  label(cv, value, 200, y + 20, 2, c);
-  if (on) { cv.fillTriangle(100, y + 19, 110, y + 11, 110, y + 27, YEL); cv.fillTriangle(306, y + 19, 296, y + 11, 296, y + 27, YEL); }
+  if (stickOn() && row == i) frameBox(6, y, 308, 38, 10, 2, YEL);
+  say(name, 18, y + 19, S13, DIM, middle_left);
+  say(value, 200, y + 19, S18, on ? TFT_WHITE : rgb(110, 118, 145));
+  if (on) { if (arrows) arrow(106, y + 19, -1, YEL); arrow(298, y + 19, 1, YEL); }
 }
 // 點左邊 = 上一個，點右邊 = 下一個。搖桿左右也可以
 int rowMove(int i) {
@@ -236,9 +286,9 @@ int rowMove(int i) {
   return row == i ? navX : 0;
 }
 void button(const char* s, int y, bool sel) {
-  cv.fillRoundRect(50, y, 220, 34, 8, YEL);
-  if (sel) { cv.drawRoundRect(46, y - 4, 228, 42, 10, TFT_WHITE); cv.drawRoundRect(47, y - 3, 226, 40, 10, TFT_WHITE); }
-  txt(s, 160, y + 18, 2, 0);
+  ui.fillSmoothRoundRect(60, y, 200, 34, 17, YEL);
+  if (sel) frameBox(56, y - 4, 208, 42, 20, 2, TFT_WHITE);
+  say(s, 160, y + 17, S18, INK);
 }
 void moveRow(int n) { row = constrain(row + navY, 0, n - 1); if (navY) beep(660, 30, 0); }
 int  cycle(int v, int d, int n) { beep(660, 40, 0); return (v + d + n) % n; }
@@ -246,10 +296,10 @@ void fmtTime(char* b, size_t n, float t) {
   if (t <= 0) snprintf(b, n, "-:--.--");
   else snprintf(b, n, "%d:%05.2f", (int)t / 60, fmodf(t, 60));
 }
-void drawMedal(int x, int y, int r, int m) {
-  static const uint16_t C[] = {rgb(72, 72, 85), rgb(182, 110, 0), rgb(218, 218, 255), rgb(255, 218, 0)};
-  cv.fillCircle(x, y, r, C[m]);
-  cv.drawCircle(x, y, r - 3, 0);
+void drawMedal(M5Canvas& g, int x, int y, int r, int m) {
+  static const uint16_t C[] = {rgb(72, 72, 85), rgb(205, 127, 50), rgb(205, 212, 228), rgb(255, 200, 30)};
+  g.fillSmoothCircle(x, y, r, C[m]);
+  g.fillSmoothCircle(x, y, r * 2 / 3, mix(C[m], TFT_WHITE, 0.45f));
 }
 
 // ---------------------------------------------------------------
@@ -276,50 +326,19 @@ void pauseGame(const char* why) { pauseNote = why; go(PAUSED); }
 //  首頁：4 款遊戲
 // ---------------------------------------------------------------
 void menuTick() {
-  header("CORE2 GAMES");
-  static const uint16_t BG[] = {rgb(36, 72, 0), rgb(0, 0, 85), rgb(72, 145, 170), rgb(110, 36, 85)};
+  header("CORE2 遊戲", B_MENU);
   if (navX) { cfg.sel ^= 1; beep(660, 30, 0); }
   if (navY) { cfg.sel ^= 2; beep(660, 30, 0); }
   bool open = click;
   for (int i = 0; i < NGAME; i++) {
     int x = 6 + (i & 1) * 157, y = 32 + (i >> 1) * 92;
-    cv.fillRoundRect(x, y, 151, 86, 8, BG[i]);
-    if (i == cfg.sel) { cv.drawRoundRect(x, y, 151, 86, 8, YEL); cv.drawRoundRect(x + 1, y + 1, 149, 84, 8, YEL); }
-    drawIcon(i, x + 75, y + 34);
-    txt(GNAME[i], x + 75, y + 72, 2, TFT_WHITE);
     if (hit(x, y, 151, 86)) { cfg.sel = i; open = true; }
+    say(GNAME[i], x + 12, y + 71, S18, TFT_WHITE, middle_left);
+    if (i == cfg.sel) frameBox(x, y, 151, 86, 10, 3, YEL);
   }
-  txt("A: settings     B: volume -     C: volume +", 160, 228, 1, GRY);
+  keys("A 設定");
   if (M5.BtnA.wasPressed()) { row = 0; go(SETTINGS); return; }
   if (open && millis() - modeAt > 200) { beep(880, 60, 0); row = cfg.sel == G_RACE ? 3 : 1; go(READY); }
-}
-
-void drawIcon(int g, int x, int y) {
-  switch (g) {
-    case G_RACE:
-      cv.fillTriangle(x, y - 26, x - 44, y + 24, x + 44, y + 24, rgb(110, 110, 85));
-      cv.fillRoundRect(x - 17, y, 34, 17, 4, rgb(0, 72, 255)); cv.fillRoundRect(x - 11, y - 9, 22, 12, 3, rgb(110, 182, 255));
-      cv.fillRect(x - 16, y + 14, 8, 8, 0); cv.fillRect(x + 8, y + 14, 8, 8, 0); cv.fillRect(x - 15, y + 5, 6, 4, rgb(255, 0, 0)); cv.fillRect(x + 9, y + 5, 6, 4, rgb(255, 0, 0));
-      break;
-    case G_SPACE:
-      for (int i = 0; i < 9; i++) cv.fillRect(x - 60 + (i * 41) % 120, y - 26 + (i * 23) % 50, 2, 2, TFT_WHITE);
-      cv.fillCircle(x + 36, y - 10, 11, rgb(145, 110, 85));
-      cv.fillTriangle(x - 26, y + 14, x + 26, y + 14, x, y - 2, rgb(110, 145, 170)); cv.fillTriangle(x - 8, y + 17, x + 8, y + 17, x, y - 24, TFT_WHITE);
-      cv.fillCircle(x - 8, y + 20, 4, ORG); cv.fillCircle(x + 8, y + 20, 4, ORG);
-      break;
-    case G_SNOW:
-      cv.fillCircle(x, y + 14, 15, TFT_WHITE); cv.fillCircle(x, y - 8, 11, TFT_WHITE);
-      cv.fillRect(x - 11, y - 20, 22, 3, 0); cv.fillRect(x - 7, y - 30, 14, 11, 0);
-      cv.fillCircle(x - 4, y - 9, 1, 0); cv.fillCircle(x + 4, y - 9, 1, 0); cv.fillTriangle(x, y - 7, x, y - 3, x + 10, y - 5, ORG);
-      cv.fillCircle(x - 42, y - 2, 6, TFT_WHITE); cv.drawFastHLine(x - 64, y - 2, 14, TFT_WHITE);
-      break;
-    case G_RUN:
-      cv.fillCircle(x + 6, y - 20, 7, rgb(255, 182, 170)); cv.fillRoundRect(x - 6, y - 12, 14, 20, 4, rgb(255, 36, 85));
-      cv.fillTriangle(x - 4, y + 6, x + 4, y + 6, x - 18, y + 24, rgb(0, 110, 255)); cv.fillTriangle(x, y + 6, x + 8, y + 6, x + 18, y + 22, rgb(0, 110, 255));
-      for (int i = 0; i < 3; i++) cv.drawFastHLine(x - 52, y - 10 + i * 11, 24, TFT_WHITE);
-      cv.fillCircle(x + 44, y - 2, 7, YEL);
-      break;
-  }
 }
 
 // ---------------------------------------------------------------
@@ -327,44 +346,42 @@ void drawIcon(int g, int x, int y) {
 // ---------------------------------------------------------------
 void readyTick() {
   int g = cfg.sel, n;
-  char b[32], t[16];
-  header(GNAME[g]);
+  char b[48], t[16];
+  header(GNAME[g], (Back)g);
   if (g == G_RACE) {
     n = 4;
     moveRow(n);
-    rowBox(0, "STAGE", rally::stageInfo(cfg.stage).name);
-    rowBox(1, "GEARS", GEARS[gearsNow()], stickOn());
-    rowBox(2, "HELP", cfg.help ? "ON" : "OFF");
+    rowBox(0, "賽道", STAGES[cfg.stage]);
+    rowBox(1, "換檔", GEARS[gearsNow()], stickOn());
+    rowBox(2, "輔助", cfg.help ? "開" : "關");
     int d;
     if ((d = rowMove(0))) cfg.stage = cycle(cfg.stage, d, NSTAGE);
     if ((d = rowMove(1))) { if (stickOn()) cfg.gears = cycle(cfg.gears, d, 3); else beep(150, 150, 0); }
     if ((d = rowMove(2))) cfg.help = cycle(cfg.help, d, 2);
-    if (!stickOn()) txt("Connect Joystick2 to shift gears.", 160, 165, 1, GRY);
-    else txt(cfg.help ? "HELP: brakes for you." : "Hold the screen: brake.", 160, 165, 1, GRY);
+    say(!stickOn() ? "接上搖桿，就可以自己打檔" : cfg.help ? "輔助會幫你煞車" : "按住螢幕：煞車", 160, 166, S13, TFT_WHITE);
     float bt = recSel().t[NSPLIT - 1];
     const rally::StageInfo& s = rally::stageInfo(cfg.stage);
     fmtTime(t, sizeof(t), bt);
-    snprintf(b, sizeof(b), "BEST %s", t);
-    if (bt > 0) drawMedal(80, 225, 8, bt <= s.gold ? 3 : bt <= s.silver ? 2 : bt <= s.bronze ? 1 : 0);
-    txt(b, 175, 225, 2, TFT_WHITE);
+    snprintf(b, sizeof(b), "最佳 %s", t);
+    if (bt > 0) drawMedal(ui, 100, 227, 7, bt <= s.gold ? 3 : bt <= s.silver ? 2 : bt <= s.bronze ? 1 : 0);
   } else {
     static const char* HOW[NGAME][2][2] = {{{"", ""}, {"", ""}},
-      {{"Tilt Core2: fly.", "Hold the screen: fire."}, {"Stick: fly.", "Hold the screen or the stick: fire."}},
-      {{"Tilt Core2: aim.", "Tap the screen: throw."}, {"Stick: aim.", "Press the stick: throw."}},
-      {{"Swipe left or right: change lane.", "Swipe up or tap: jump.   Swipe down: slide."}, {"Stick left or right: change lane.", "Stick up: jump.   Stick down: slide."}}};
+      {{"傾斜 Core2：飛行", "按住螢幕：射擊"}, {"搖桿：飛行", "按住螢幕或搖桿：射擊"}},
+      {{"傾斜 Core2：瞄準", "點螢幕：丟雪球"}, {"搖桿：瞄準", "按下搖桿：丟雪球"}},
+      {{"左右滑：換跑道", "上滑：跳    下滑：滑行"}, {"搖桿左右：換跑道", "搖桿上：跳    下：滑行"}}};
     n = 2;
     moveRow(n);
-    rowBox(0, "LEVEL", LEVELS[cfg.level[g]]);
+    rowBox(0, "難度", LEVELS[cfg.level[g]]);
     if (int d = rowMove(0)) cfg.level[g] = cycle(cfg.level[g], d, 3);
-    drawIcon(g, 160, 106);
-    txt(HOW[g][stickOn()][0], 160, 146, 1, TFT_WHITE);
-    txt(HOW[g][stickOn()][1], 160, 160, 1, TFT_WHITE);
-    snprintf(b, sizeof(b), "BEST %lu", (unsigned long)best[g][cfg.level[g]]);
-    txt(b, 160, 225, 2, TFT_WHITE);
+    say(HOW[g][stickOn()][0], 160, 143, S13, TFT_WHITE);
+    say(HOW[g][stickOn()][1], 160, 161, S13, TFT_WHITE);
+    snprintf(b, sizeof(b), "最高分 %lu", (unsigned long)best[g][cfg.level[g]]);
   }
-  button("START", 176, stickOn() && row == n - 1);
+  say(b, 166, 227, S13, TFT_WHITE);
+  say("A 返回", 40, 227, S13, DIM);
+  button("開始", 179, stickOn() && row == n - 1);
   if (M5.BtnA.wasPressed()) { saveCfg(); go(MENU); return; }
-  if (millis() - modeAt > 200 && (click || hit(50, 172, 220, 42))) askStart();
+  if (millis() - modeAt > 200 && (click || hit(50, 174, 220, 42))) askStart();
 }
 
 // ---------------------------------------------------------------
@@ -378,17 +395,17 @@ float restX = 0, restY = 0;
 void startSetup(int s) { step = s; setupFailed = false; go(SETUP); }
 
 void setupTick() {
-  static const char* L1[] = {"Release the stick.", "Hold the stick RIGHT.", "Hold the stick UP.", "Hold Core2 to play.", "Tilt Core2 RIGHT."};
-  static const char* L2[] = {"", "", "", "Keep it level.", "Like a steering wheel."};
-  header(step < 3 ? "JOYSTICK" : "TILT");
+  static const char* L1[] = {"放開搖桿", "搖桿推到右邊，不要放開", "搖桿推到上面，不要放開", "拿好 Core2，保持水平", "把 Core2 向右轉"};
+  static const char* L2[] = {"", "", "", "用玩遊戲的方式拿", "像轉方向盤一樣"};
+  header(step < 3 ? "設定搖桿" : "設定傾斜", B_PLAIN);
   char b[24];
-  snprintf(b, sizeof(b), "STEP %d / %d", step < 3 ? step + 1 : step - 2, step < 3 ? 3 : 2);
-  txt(b, 160, 52, 1, GRY);
-  txt(L1[step], 160, 90, 2, TFT_WHITE);
-  txt(L2[step], 160, 115, 2, TFT_WHITE);
-  txt("Then tap the screen.", 160, 155, 2, YEL);
-  if (setupFailed) txt("Not correct. Try again.", 160, 190, 2, ORG);
-  txt("A: cancel", 160, 228, 1, GRY);
+  snprintf(b, sizeof(b), "第 %d 步，共 %d 步", step < 3 ? step + 1 : step - 2, step < 3 ? 3 : 2);
+  say(b, 160, 56, S13, DIM);
+  say(L1[step], 160, 92, S18, TFT_WHITE);
+  say(L2[step], 160, 120, S13, TFT_WHITE);
+  say("然後點螢幕", 160, 154, S18, YEL);
+  if (setupFailed) say("方向不正確，請再做一次", 160, 188, S13, ORG);
+  keys("A 取消");
   if (M5.BtnA.wasPressed() || (step < 3 && !joy.connected())) { if (step < 3) skipStick = true; go(MENU); return; }
   if (!tap || millis() - modeAt < 400) return;
   M5.Speaker.tone(880, 60, 0);
@@ -420,21 +437,21 @@ void setupTick() {
 }
 
 void settingsTick() {
-  header("SETTINGS");
+  header("設定", B_SETTINGS);
   moveRow(4);
-  rowBox(0, "IPAD SCREEN", IPADS[cfg.ipad]);
-  rowBox(1, "IPAD", cast.connected() ? "CONNECTED" : "CONNECT", cfg.ipad != 2 && !cast.connected());
-  rowBox(2, "JOYSTICK", !joy.connected() ? "NOT FOUND" : stickMap.valid() ? "OK - SET UP" : "SET UP", joy.connected());
-  rowBox(3, "TILT", "SET UP");
-  static const char* NOTE[] = {"AUTO: uses the iPad when it is connected.", "ON: waits for the iPad before a game.", "OFF: Wi-Fi is off. Plays on Core2."};
-  txt(NOTE[cfg.ipad], 160, 210, 1, TFT_WHITE);
-  txt("A: back", 160, 228, 1, GRY);
+  rowBox(0, "iPad 畫面", IPADS[cfg.ipad]);
+  rowBox(1, "iPad 連線", cast.connected() ? "已連線" : "連接 iPad", cfg.ipad != 2 && !cast.connected(), false);
+  rowBox(2, "搖桿", !joy.connected() ? "沒有連接" : stickMap.valid() ? "重新設定" : "開始設定", joy.connected(), false);
+  rowBox(3, "傾斜方向", "重新設定", true, false);
+  static const char* NOTE[] = {"自動：iPad 連上時，用 iPad 的畫面", "開：遊戲開始前，先等 iPad", "關：關閉 Wi-Fi，只用 Core2"};
+  say(NOTE[cfg.ipad], 160, 209, S13, TFT_WHITE);
+  keys("A 返回");
   if (int d = rowMove(0)) { cfg.ipad = cycle(cfg.ipad, d, 3); saveCfg(); }
   auto open = [](int i) { return hit(6, 32 + i * 42, 308, 38) || (row == i && (click || navX)); };
   bool leave = M5.BtnA.wasPressed();
   if (leave || open(1) || open(2) || open(3)) {
     if (cfg.ipad == 2 && cast.running()) {        // 重新啟動是關閉 Wi-Fi 最可靠的方法
-      cv.fillScreen(0); txt("Wi-Fi OFF. Restarting...", 160, 120, 2, YEL); cv.pushSprite(0, 0);
+      header("設定", B_PLAIN); say("關閉 Wi-Fi，重新啟動", 160, 120, S18, YEL); ui.pushSprite(0, 0);
       delay(700); ESP.restart();
     }
     if (cfg.ipad != 2) cast.begin();
@@ -451,23 +468,21 @@ void settingsTick() {
 void linkTick() {
   if (cast.connected()) { M5.Speaker.tone(1319, 120, 0); go(linkForGame ? READY : MENU); return; }
   bool second = cast.devices() > 0;             // iPad 已經連上 Wi-Fi：顯示網址
-  cv.fillScreen(0);
-  cv.fillRect(8, 34, 164, 164, TFT_WHITE);
-  if (second) cv.qrcode("http://192.168.4.1", 14, 40, 152, 3);
-  else        cv.qrcode("WIFI:T:WPA;S:" CAST_SSID ";P:" CAST_PASS ";;", 14, 40, 152, 4);
-  txt(second ? "2. OPEN THE GAME" : "1. CONNECT WI-FI", 160, 16, 2, YEL);
-  txt("Scan with the", 246, 50, 1, TFT_WHITE);
-  txt("iPad camera.", 246, 64, 1, TFT_WHITE);
+  header(second ? "2  打開遊戲" : "1  連接 Wi-Fi", B_PLAIN);
+  ui.fillSmoothRoundRect(8, 34, 168, 168, 8, TFT_WHITE);
+  if (second) ui.qrcode("http://192.168.4.1", 16, 42, 152, 3);
+  else        ui.qrcode("WIFI:T:WPA;S:" CAST_SSID ";P:" CAST_PASS ";;", 16, 42, 152, 4);
+  say("用 iPad 的相機掃描", 248, 52, S13, TFT_WHITE);
   if (second) {
-    txt("Or open Safari:", 246, 100, 1, GRY);
-    txt("192.168.4.1", 246, 120, 2, TFT_WHITE);
+    say("或打開 Safari：", 248, 98, S13, DIM);
+    say("192.168.4.1", 248, 122, S18, TFT_WHITE);
   } else {
-    txt("Or select Wi-Fi:", 246, 96, 1, GRY);
-    txt(CAST_SSID, 246, 114, 2, TFT_WHITE);
-    txt("Password:", 246, 142, 1, GRY);
-    txt(CAST_PASS, 246, 160, 2, TFT_WHITE);
+    say("或選擇 Wi-Fi：", 248, 88, S13, DIM);
+    say(CAST_SSID, 248, 110, S18, TFT_WHITE);
+    say("密碼：", 248, 142, S13, DIM);
+    say(CAST_PASS, 248, 164, S18, TFT_WHITE);
   }
-  txt(linkForGame ? "Tap the screen: play on Core2" : "A: back", 160, 220, linkForGame ? 1.5f : 1, linkForGame ? CYN : GRY);
+  if (linkForGame) say("點螢幕：直接用 Core2 玩", 160, 224, S18, YEL); else keys("A 返回");
   if (M5.BtnA.wasPressed()) go(linkForGame ? READY : MENU);
   else if (linkForGame && (tap || click) && millis() - modeAt > 400) startGame();
 }
@@ -528,10 +543,10 @@ static const int DASH_Y = 60, DASH_H = 100;
 void drawDash() {
   char b[16];
   cv.fillScreen(0);
-  txt("Look at the iPad.", 160, 24, 2, GRY);
-  txt("A: pause", 160, 226, 1, GRY);
+  say(cv, "請看 iPad", 160, 28, S18, GRY);
+  say(cv, "A 暫停", 54, 228, S13, GRY);
   if (cfg.sel == G_RACE) {
-    txt("Hold the screen: BRAKE", 160, 200, 2, GRY);
+    say(cv, "按住螢幕：煞車", 160, 192, S18, GRY);
     uint16_t c = race.sweet() && race.trans != rally::T_AUTO ? CYN : (race.limiter() ? ORG : TFT_WHITE);
     if (race.gear) snprintf(b, sizeof(b), "%d", race.gear); else snprintf(b, sizeof(b), "N");
     txt(b, 160, 98, 9, c);
@@ -540,8 +555,8 @@ void drawDash() {
     cv.fillRect(22, 144, 276 * clampf(race.rev, 0, 1), 10, c);
   } else {
     Game& g = *GAMES[cfg.sel];
-    static const char* HINT[NGAME] = {"", "Hold: FIRE", "Tap: THROW", "SWIPE"};
-    txt(HINT[cfg.sel], 160, 200, 2, GRY);
+    static const char* HINT[NGAME] = {"", "按住：射擊", "點一下：丟雪球", "在這裡滑動"};
+    say(cv, HINT[cfg.sel], 160, 192, S18, GRY);
     snprintf(b, sizeof(b), "%lu", (unsigned long)g.score);
     txt(b, 160, 98, 6, TFT_WHITE);
     cv.drawRect(20, 142, 280, 14, GRY);
@@ -588,37 +603,35 @@ void resultTick(float dt) {
   char b[40], t[16];
   if (cfg.sel == G_RACE) race.update(rin, dt);
   if (onIpad()) cv.fillScreen(0); else drawGame();
-  cv.fillRoundRect(34, 46, 252, 154, 10, 0);
-  cv.drawRoundRect(34, 46, 252, 154, 10, TFT_WHITE);
+  cv.fillRoundRect(34, 46, 252, 154, 14, DRK);
   if (cfg.sel == G_RACE) {
     int m = race.medal();
-    static const char* NAMES[] = {"FINISH", "BRONZE", "SILVER", "GOLD"};
-    drawMedal(66, 76, 16, m);
-    txt(NAMES[m], 175, 76, 3, TFT_WHITE);
+    static const char* NAMES[] = {"完成", "銅牌", "銀牌", "金牌"};
+    drawMedal(cv, 66, 76, 16, m);
+    say(cv, NAMES[m], 175, 76, S28, TFT_WHITE);
     fmtTime(t, sizeof(t), race.time);
-    txt(t, 160, 112, 3, YEL);
-    if (!newBest) { snprintf(b, sizeof(b), "%+.2f s", race.time - recNow().t[NSPLIT - 1]); txt(b, 160, 144, 2, ORG); }
+    say(cv, t, 160, 112, S28, YEL);
+    if (!newBest) { snprintf(b, sizeof(b), "慢 %.2f 秒", race.time - recNow().t[NSPLIT - 1]); say(cv, b, 160, 144, S18, ORG); }
   } else {
-    txt("GAME OVER", 160, 76, 3, TFT_WHITE);
+    say(cv, "遊戲結束", 160, 76, S28, TFT_WHITE);
     snprintf(b, sizeof(b), "%lu", (unsigned long)GAMES[cfg.sel]->score);
-    txt(b, 160, 112, 4, YEL);
-    if (!newBest) { snprintf(b, sizeof(b), "BEST %lu", (unsigned long)best[cfg.sel][cfg.level[cfg.sel]]); txt(b, 160, 144, 2, GRY); }
+    say(cv, b, 160, 112, S28, YEL);
+    if (!newBest) { snprintf(b, sizeof(b), "最高分 %lu", (unsigned long)best[cfg.sel][cfg.level[cfg.sel]]); say(cv, b, 160, 144, S18, GRY); }
   }
-  if (newBest) txt("NEW BEST!", 160, 144, 2, GRN);
+  if (newBest) say(cv, "新紀錄！", 160, 144, S18, GRN);
   if (millis() - modeAt < 1000) return;       // 防止誤觸
-  txt("Tap: again        A: back", 160, 180, 1, TFT_WHITE);
+  say(cv, "點螢幕：再玩一次    A：返回", 160, 180, S13, TFT_WHITE);
   if (tap || click) startGame();
   else if (M5.BtnA.wasPressed()) go(READY);
 }
 
 void pausedTick() {
   if (onIpad()) cv.fillScreen(0); else drawGame();
-  cv.fillRoundRect(40, 65, 240, 115, 10, 0);
-  cv.drawRoundRect(40, 65, 240, 115, 10, TFT_WHITE);
-  txt("PAUSED", 160, 90, 3, TFT_WHITE);
-  txt(pauseNote, 160, 116, 1, ORG);
-  txt("Tap the screen: continue", 160, 140, 1, TFT_WHITE);
-  txt("A: quit", 160, 158, 1, TFT_WHITE);
+  cv.fillRoundRect(40, 65, 240, 115, 14, DRK);
+  say(cv, "暫停", 160, 90, S28, TFT_WHITE);
+  say(cv, pauseNote, 160, 116, S13, ORG);
+  say(cv, "點螢幕：繼續", 160, 140, S13, TFT_WHITE);
+  say(cv, "A：離開", 160, 158, S13, TFT_WHITE);
   if ((tap || click) && millis() - modeAt > 300) { setNeutral(); go(PLAY); }
   else if (M5.BtnA.wasPressed()) go(READY);
 }
@@ -688,6 +701,7 @@ void setup() {
     cv.setPsram(true);
     cv.createSprite(SW, SH);
   }
+  setupUi();
   joy.begin();
   for (int i = 0; i < 4; i++) { joy.read(); delay(10); }
   if (cfg.ipad != 2) cast.begin();
@@ -708,14 +722,14 @@ void watchDevices() {
       skipStick = false;
       if (mode == PLAY) {
         if (cfg.sel == G_RACE) race.trans = rally::T_AUTO;    // 沒有搖桿也能跑完
-        pauseGame("The joystick is not connected.");
+        pauseGame("搖桿沒有連接");
       }
     }
   }
   if (s && !stickMap.valid() && !skipStick && mode == MENU) startSetup(0);    // 新的搖桿：先學方向
   if (p != hadIpad) {
     hadIpad = p; fullPush = true;
-    if (mode == PLAY) pauseGame(p ? "Now on the iPad." : "Now on Core2.");
+    if (mode == PLAY) pauseGame(p ? "改用 iPad 的畫面" : "改用 Core2 的畫面");
   }
 }
 
@@ -732,6 +746,7 @@ void loop() {
   if (M5.BtnB.wasPressed()) changeVol(-1);
   if (M5.BtnC.wasPressed()) changeVol(+1);
 
+  Mode shownMode = mode;                     // 這一格畫的是哪一頁
   switch (mode) {
     case MENU:     menuTick(); break;
     case SETUP:    setupTick(); break;
@@ -751,7 +766,8 @@ void loop() {
     cv.pushSprite(0, 0);
     M5.Display.clearClipRect();
   } else {
-    cv.pushSprite(0, 0);
+    bool game = shownMode == PLAY || shownMode == PAUSED || shownMode == RESULT;
+    if (game) cv.pushSprite(0, 0); else ui.pushSprite(0, 0);
     fullPush = false;
   }
   delay(1);

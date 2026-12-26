@@ -33,7 +33,7 @@
 
 ## 寫作規則
 
-這個專案的說明文字使用 ASD-STE100 的規則，用繁體中文寫。Core2 螢幕上的文字是英文，也使用 STE100 的規則。
+這個專案的說明文字使用 ASD-STE100 的規則，用繁體中文寫。`games/console` 的選單是繁體中文。其他遊戲的螢幕文字是英文。都使用 STE100 的規則。
 
 - 一個句子只說一件事。
 - 步驟用命令句。一個步驟只有一個動作。
@@ -60,3 +60,5 @@
 這個專案使用 MIT 授權。請看 `LICENSE`。
 
 Three.js 是其他人的作品，也使用 MIT 授權。請看 `tools/THREE_LICENSE.txt`。
+
+選單的字型是 Noto Sans TC，使用 OFL 授權。請看 `tools/ui_art/NOTO_SANS_TC_LICENSE.txt`。
