@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#03060f">
+<style>html{background:#03060f}</style>
+<title>雪球大戰</title>
+<style>
+  #hud{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 12px) 18px 0;display:flex;justify-content:space-between;
+    font-weight:800;text-shadow:0 0 6px rgba(0,0,0,.6);pointer-events:none;z-index:5;color:#fff}
+  #score{font-size:34px} #hearts{font-size:26px;text-align:right}
+  #ammo{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 40px);transform:translateX(-50%);display:flex;gap:8px;z-index:5;pointer-events:none}
+  .ball{width:30px;height:30px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#cfe0f5);box-shadow:0 2px 4px rgba(0,0,0,.4)}
+  .ball.empty{background:rgba(255,255,255,.15);box-shadow:none;border:2px dashed rgba(255,255,255,.5)}
+  #need{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 82px);transform:translateX(-50%);font-size:26px;font-weight:900;
+    color:#fff;text-shadow:0 0 8px #036;z-index:5;pointer-events:none;opacity:0;transition:opacity .2s}
+  .aimSel{display:flex;gap:10px;justify-content:center;margin:8px 0 2px}
+  .aimBtn{font-size:18px;padding:10px 16px;border-radius:14px;border:2px solid #6cf;background:transparent;color:#fff}
+  .aimBtn.on{background:#3aa0ff;border-color:#3aa0ff;font-weight:bold}
+  #cross{position:fixed;width:64px;height:64px;margin:-32px 0 0 -32px;z-index:6;pointer-events:none}
+  #splat{position:fixed;inset:0;pointer-events:none;z-index:7}
+  .blob{position:absolute;border-radius:50%;background:radial-gradient(circle,#fff 55%,rgba(240,248,255,.9) 70%,rgba(255,255,255,0) 72%);transition:opacity 1.6s}
+  .pop{position:fixed;font-size:28px;font-weight:900;color:#ffd54a;text-shadow:0 0 6px #000;pointer-events:none;z-index:6;
+    transform:translate(-50%,-50%);transition:transform .9s ease-out,opacity .9s}
+</style>
+</head>
+<body>
+<div id="hud"><div id="score">0</div><div id="hearts"></div></div>
+<svg id="cross" viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="none" stroke="#ff3b3b" stroke-width="4"/><circle cx="32" cy="32" r="3" fill="#ff3b3b"/>
+  <path d="M32 2v14M32 48v14M2 32h14M48 32h14" stroke="#ff3b3b" stroke-width="4"/></svg>
+<div id="ammo"></div>
+<div id="need">搖 Core2，做雪球！</div>
+<div id="splat"></div>
+<div id="startPanel" class="panel">
+  <div class="box">
+    <h1>⛄ 雪球大戰</h1>
+    <p>用 Core2 移動紅色準星。<b>點 Core2 螢幕</b>，丟雪球。</p>
+    <div id="aimSel" class="aimSel"></div>
+    <p id="aimTip" style="font-size:15px;opacity:.85"></p>
+    <p id="ammoTip"></p>
+    <p>敵人頭上有 <b style="color:#ff5555">!</b> 時，他會丟你。<br>打倒他，或打掉飛來的雪球。<br>打中金色薑餅人：增加 1 顆心。</p>
+    <div id="lvs" style="margin-top:10px"></div>
+    <button class="btn" id="startBtn">開戰！</button>
+  </div>
+</div>
+<div id="overPanel" class="panel hidden">
+  <div class="box">
+    <h1>被雪埋了！</h1>
+    <p id="overScore"></p>
+    <p>在 iPad 點一個按鈕。</p>
+    <button class="btn" id="againBtn">再玩一次</button>
+    <button class="btn" id="harderBtn" style="background:#ff8a3d"></button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from '/three.module.min.js';
+import { $, cfg, saveCfg, setupUI, send, readControl, popTap, popShakes, audioInit, audioOK, ac, tone, noise, bell, clamp, onLevel, levelButtons, overButtons, overShown } from '/common.js';
+setupUI({ game: 'snowball', onSettings: () => drawHud(), touchButtons: [
+  { id: 'throwBtn', label: '丟！', right: 24, bottom: 90 },
+  { id: 'makeBtn', label: '做雪球', right: 150, bottom: 90, onPress: () => manualMake++ }] });
+let manualMake = 0;
+$('lvs').innerHTML = levelButtons(false);
+// 瞄準方式：指向（像遙控器，左右轉動 Core2）／傾斜（像水平儀）
+function drawAim() {
+  $('aimSel').innerHTML = [['🎯 指向', true], ['📐 傾斜', false]].map(([t, v]) =>
+    `<button class="aimBtn${cfg.aimPoint === v ? ' on' : ''}" data-v="${v}">${t}</button>`).join('');
+  $('aimTip').innerHTML = cfg.aimPoint
+    ? '把 Core2 對準 iPad，像用遙控器。<br>向左右轉動 Core2：準星向左右移動。向上下指：準星向上下移動。<br>準星偏了：把 Core2 對準 iPad 中間。點 ◎，再點「設為水平」。'
+    : '向左右傾斜 Core2：準星向左右移動。<br>向前後傾斜：準星向上下移動。';
+}
+$('aimSel').onclick = e => { const b = e.target.closest('.aimBtn'); if (!b) return; cfg.aimPoint = b.dataset.v === 'true'; saveCfg(); drawAim(); };
+drawAim();
+const showAmmoTip = () => { $('ammoTip').innerHTML = cfg.level >= 2 ? '雪球用完時，<b>搖 Core2</b>，做新的雪球。最多 6 顆。' : '雪球不會用完。'; };
+showAmmoTip(); onLevel(() => { showAmmoTip(); drawHud(); });
+let best = +localStorage.getItem('sb_best') || 0;
+// 三段難度：角色大小、命中範圍、自動瞄準範圍、敵人停留時間、反擊機率、雪球飛多慢
+const LV = [
+  { scale: 1.8, hitK: 1.7, assist: .38, stay: 1.5, throwP: .15, ballT: 2.3, maxUp: 3, cross: 110 },
+  { scale: 1.45, hitK: 1.35, assist: .2, stay: .6, throwP: .38, ballT: 1.7, maxUp: 4, cross: 84 },
+  { scale: 1.15, hitK: 1.05, assist: .07, stay: 0, throwP: .55, ballT: 1.25, maxUp: 5, cross: 64 },
+  { scale: 1, hitK: .9, assist: 0, stay: -.4, throwP: .7, ballT: 1, maxUp: 6, cross: 54 },
+];
+const L = () => LV[cfg.level];
+const FS = 1.3;   // 雪堡放大
+
+// ---------------- 場景 ----------------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa9d4f5);
+scene.fog = new THREE.Fog(0xcfe6fa, 40, 130);
+const camera = new THREE.PerspectiveCamera(50, 1, .1, 400);
+camera.position.set(0, 2.6, 6); camera.lookAt(0, 2.2, -30);
+const camBase = camera.position.clone();
+scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x9aaabb, 1.4));
+const sun = new THREE.DirectionalLight(0xfff3dd, 2.2); sun.position.set(20, 30, 10); scene.add(sun);
+function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+const std = (c, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: .85 }, o));
+const snowMat = std(0xf4f8ff, { roughness: 1 }), coal = std(0x222222), carrot = std(0xff7a1a), wood = std(0x6b4423);
+const glow = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+
+// 地面（起伏雪地）
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(300, 300, 60, 60), snowMat);
+{ const p = ground.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, Math.sin(x * .15) * .3 + Math.cos(y * .11) * .4 + (y > 60 ? (y - 60) * .15 : 0)); } ground.geometry.computeVertexNormals(); }
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+// 遠方山丘、松樹、小木屋
+for (let i = 0; i < 7; i++) { const h = new THREE.Mesh(new THREE.SphereGeometry(30 + Math.random() * 20, 20, 12), snowMat); h.scale.y = .35; h.position.set(-120 + i * 40, -4, -110 - Math.random() * 20); scene.add(h); }
+const pineMat = std(0x245c3c, { flatShading: true });
+function pine(x, z, s) {
+  const g = new THREE.Group();
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(.3, .4, 1.6, 6), wood); t.position.y = .8; g.add(t);
+  for (let i = 0; i < 3; i++) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(2.3 - i * .6, 2.8, 8), pineMat); c.position.y = 2.4 + i * 1.4; g.add(c);
+    const sn = new THREE.Mesh(new THREE.ConeGeometry(1.3 - i * .35, 1.1, 8), snowMat); sn.position.y = 3.3 + i * 1.4; g.add(sn);
+  }
+  g.scale.setScalar(s); g.position.set(x, 0, z); scene.add(g);
+}
+for (let i = 0; i < 26; i++) pine((Math.random() - .5) * 140, -55 - Math.random() * 40, 1 + Math.random() * 1.3);
+for (const x of [-26, -20, 22, 28]) pine(x, -20 - Math.random() * 15, 1.3);
+{
+  const cab = new THREE.Group();
+  const b = new THREE.Mesh(new THREE.BoxGeometry(8, 5, 6), std(0x8a5a3a)); b.position.y = 2.5; cab.add(b);
+  const r = new THREE.Mesh(new THREE.ConeGeometry(6.5, 3.5, 4), snowMat); r.rotation.y = Math.PI / 4; r.scale.z = .8; r.position.y = 6.7; cab.add(r);
+  const w = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.4), new THREE.MeshBasicMaterial({ color: 0xffd27a })); w.position.set(-2, 2.8, 3.02); cab.add(w);
+  cab.position.set(30, 0, -70); cab.rotation.y = -.4; scene.add(cab);
+}
+// 自己的雪牆
+{
+  for (let i = 0; i < 9; i++) { const s = new THREE.Mesh(new THREE.SphereGeometry(1.4, 14, 10), snowMat); s.scale.set(1.2, .7, .9); s.position.set(-6 + i * 1.5, .3, 3.2 + Math.random() * .3); scene.add(s); }
+}
+
+// ---------------- 敵人的雪堡與敵人 ----------------
+const FORTS = [];
+function fort(x, z, w) {
+  const g = new THREE.Group();
+  for (let i = 0; i < w; i++) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(1.5, 14, 10), snowMat);
+    s.scale.set(1.15, .85, .9); s.position.set((i - (w - 1) / 2) * 1.8, .7, 0); g.add(s);
+    const s2 = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 8), snowMat); s2.scale.set(1.1, .7, .8); s2.position.set((i - (w - 1) / 2) * 1.8 + .6, 1.8, 0); g.add(s2);
+  }
+  g.scale.setScalar(FS); g.position.set(x, 0, z); scene.add(g);
+  FORTS.push({ x, z, w: w * 1.8 * FS, top: 2.4 * FS });
+}
+const SLOTS = [];
+[[-7, -11, 3], [7, -12, 3], [-13, -19, 3], [0, -20, 4], [13, -19, 3], [-6, -28, 3], [7, -29, 3]].forEach(([x, z, w]) => {
+  fort(x, z, w);
+  for (let i = 0; i < w - 1; i++) SLOTS.push({ x: x + (i - (w - 2) / 2) * 1.8 * FS, z: z - 1.6 * FS, busy: false });
+});
+function makeSnowman() {
+  const g = new THREE.Group();
+  const b1 = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), snowMat); b1.position.y = 1; g.add(b1);
+  const b2 = new THREE.Mesh(new THREE.SphereGeometry(.75, 16, 12), snowMat); b2.position.y = 2.4; g.add(b2);
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(.55, 16, 12), snowMat); hd.position.y = 3.45; g.add(hd);
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.08, 6, 5), coal); e.position.set(s * .2, 3.58, .48); g.add(e); }
+  const n = new THREE.Mesh(new THREE.ConeGeometry(.1, .6, 8), carrot); n.rotation.x = Math.PI / 2; n.position.set(0, 3.45, .78); g.add(n);
+  for (let i = 0; i < 3; i++) { const bt = new THREE.Mesh(new THREE.SphereGeometry(.07, 6, 5), coal); bt.position.set(0, 2.1 + i * .3, .72 - Math.abs(i - 1) * .05); g.add(bt); }
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(.6, .6, .06, 16), coal); brim.position.y = 3.92; g.add(brim);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(.38, .38, .6, 16), coal); top.position.y = 4.22; g.add(top);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(.39, .39, .12, 16), std(0xc8102e)); band.position.y = 4.0; g.add(band);
+  const arm = new THREE.Group(); arm.position.set(.7, 2.5, 0);
+  const st = new THREE.Mesh(new THREE.CylinderGeometry(.04, .05, 1.3, 5), wood); st.rotation.z = -1.0; st.position.set(.45, .3, 0); arm.add(st);
+  g.add(arm); g.userData.arm = arm;
+  const arm2 = new THREE.Mesh(new THREE.CylinderGeometry(.04, .05, 1.3, 5), wood); arm2.rotation.z = 1.0; arm2.position.set(-1.15, 2.8, 0); g.add(arm2);
+  return g;
+}
+function makeGinger(golden) {
+  const g = new THREE.Group();
+  const mat = golden ? std(0xffc83a, { metalness: .6, roughness: .3, emissive: 0x553300 }) : std(0xb06a2e);
+  const icing = std(0xffffff), btn = std(0xe53935);
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.7, 1.1, 6, 12), mat); body.scale.z = .45; body.position.y = 1.7; g.add(body);
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(.6, 16, 12), mat); hd.scale.z = .45; hd.position.y = 3.2; g.add(hd);
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(.28, .7, 4, 8), mat); leg.scale.z = .45; leg.position.set(s * .38, .55, 0); leg.rotation.z = s * .2; g.add(leg);
+    const e = new THREE.Mesh(new THREE.SphereGeometry(.08, 6, 5), icing); e.position.set(s * .2, 3.3, .28); g.add(e);
+  }
+  const arm2 = new THREE.Mesh(new THREE.CapsuleGeometry(.25, .8, 4, 8), mat); arm2.scale.z = .45; arm2.rotation.z = 1.2; arm2.position.set(-.95, 2.2, 0); g.add(arm2);
+  const arm = new THREE.Group(); arm.position.set(.7, 2.3, 0);
+  const am = new THREE.Mesh(new THREE.CapsuleGeometry(.25, .8, 4, 8), mat); am.scale.z = .45; am.rotation.z = -1.2; am.position.set(.35, 0, 0); arm.add(am);
+  g.add(arm); g.userData.arm = arm;
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(.2, .035, 4, 10, Math.PI), icing); smile.rotation.z = Math.PI; smile.position.set(0, 3.1, .28); g.add(smile);
+  for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(.1, 8, 6), btn); b.position.set(0, 1.4 + i * .4, .33); g.add(b); }
+  return g;
+}
+const warnMat = new THREE.SpriteMaterial({ map: (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = '#ff2d2d'; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill(); x.fillStyle = '#fff'; x.font = 'bold 48px sans-serif'; x.textAlign = 'center'; x.fillText('!', 32, 50);
+  return new THREE.CanvasTexture(c); })(), depthTest: false });
+
+let enemies = [], balls = [], fx = [];
+function spawnEnemy() {
+  const free = SLOTS.filter(s => !s.busy); if (!free.length) return;
+  const slot = free[Math.random() * free.length | 0];
+  const r = Math.random();
+  const kind = r < .06 ? 'gold' : r < .5 ? 'ginger' : 'snowman';
+  const m = kind === 'snowman' ? makeSnowman() : makeGinger(kind === 'gold');
+  const warn = new THREE.Sprite(warnMat); warn.scale.setScalar(1.2); warn.position.y = 5; warn.visible = false; m.add(warn);
+  const S = L().scale; m.scale.setScalar(S);
+  m.position.set(slot.x, -4.5 * S, slot.z);
+  m.lookAt(camera.position.x, -4.5 * S, camera.position.z);
+  slot.busy = true; scene.add(m);
+  const stay = (kind === 'gold' ? 1.3 : 2.6 - Math.min(1.2, t * .012)) + L().stay + Math.random() * .6;
+  enemies.push({ m, slot, kind, st: 'rise', k: 0, stay, warn, throwAt: stay * (.55 + Math.random() * .2), thrown: false, S,
+    willThrow: kind !== 'gold' && Math.random() < L().throwP + Math.min(.3, t * .004) });
+}
+// 雪球
+const ballGeo = new THREE.SphereGeometry(.32, 14, 10);
+const GRAV = new THREE.Vector3(0, -18, 0);
+function launch(from, to, T, enemy) {
+  const b = new THREE.Mesh(ballGeo, snowMat);
+  b.position.copy(from);
+  const v = to.clone().sub(from).divideScalar(T).addScaledVector(GRAV, -.5 * T);
+  b.userData = { v, enemy, life: T + 1.5 };
+  scene.add(b); balls.push(b);
+}
+const puffGeo = new THREE.SphereGeometry(1, 8, 6);
+function snowBurst(pos, n = 12, s = 1) {
+  for (let i = 0; i < n; i++) {
+    const m = new THREE.Mesh(puffGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true }));
+    m.position.copy(pos);
+    const v = new THREE.Vector3().randomDirection().multiplyScalar(3 + Math.random() * 6 * s); v.y = Math.abs(v.y) + 2;
+    const sz = (.12 + Math.random() * .2) * s;
+    fx.push({ m, life: .7, max: .7, f: (k, dt) => { m.position.addScaledVector(v, dt); v.y -= 15 * dt; m.scale.setScalar(sz * (1 + (1 - k))); m.material.opacity = k; } });
+    scene.add(m);
+  }
+}
+function popText(pos3, text, color = '#ffd54a') {
+  const v = pos3.clone().project(camera);
+  const el = document.createElement('div'); el.className = 'pop'; el.textContent = text; el.style.color = color;
+  el.style.left = (v.x + 1) / 2 * innerWidth + 'px'; el.style.top = (1 - v.y) / 2 * innerHeight + 'px';
+  document.body.appendChild(el);
+  requestAnimationFrame(() => { el.style.transform = 'translate(-50%,-160%)'; el.style.opacity = 0; });
+  setTimeout(() => el.remove(), 1000);
+}
+function splat() {
+  for (let i = 0; i < 7; i++) {
+    const b = document.createElement('div'); b.className = 'blob';
+    const s = 120 + Math.random() * 260; b.style.width = b.style.height = s + 'px';
+    b.style.left = (Math.random() * innerWidth - s / 2) + 'px'; b.style.top = (Math.random() * innerHeight - s / 2) + 'px';
+    $('splat').appendChild(b);
+    setTimeout(() => b.style.opacity = 0, 700); setTimeout(() => b.remove(), 2400);
+  }
+}
+
+// ---------------- 音效 ----------------
+const sfx = {
+  throw() { if (!audioOK()) return; noise(ac.currentTime, .22, 2500, 500, .25, 2, 'bandpass'); },
+  splat() { if (!audioOK()) return; const t = ac.currentTime; noise(t, .18, 1800, 200, .5, .7); tone(t, 'sine', 160, 60, .15, .3); },
+  bonk(kind) { if (!audioOK()) return; const t = ac.currentTime; const f = kind === 'snowman' ? 420 : 620;
+    tone(t, 'sine', f, f * .5, .25, .3); tone(t + .05, 'square', f * 1.5, f * .7, .18, .06); noise(t, .2, 2500, 300, .4, .7); },
+  gold() { if (!audioOK()) return; const t = ac.currentTime; [1047, 1319, 1568, 2093].forEach((f, i) => bell(t + i * .06, f, .6, .14)); },
+  make() { if (!audioOK()) return; const t = ac.currentTime; noise(t, .07, 5000, 2000, .25, 1, 'highpass'); noise(t + .08, .07, 4000, 1500, .2, 1, 'highpass'); },
+  incoming() { if (!audioOK()) return; tone(ac.currentTime, 'sine', 900, 500, .8, .05); },
+  hurt() { if (!audioOK()) return; const t = ac.currentTime; noise(t, .4, 2500, 150, .8, .6); tone(t, 'square', 140, 50, .35, .25); },
+  intercept() { if (!audioOK()) return; const t = ac.currentTime; noise(t, .15, 6000, 800, .4, 1); bell(t, 1760, .3, .1); },
+  empty() { if (!audioOK()) return; tone(ac.currentTime, 'square', 200, 180, .08, .06); },
+};
+
+// ---------------- 遊戲狀態 ----------------
+const MAX_AMMO = 6, MAX_HP = 5;
+// 簡易／普通：雪球無限；困難以上：要搖 Core2 做雪球
+const needMake = () => cfg.level >= 2;
+let state = 'title', score = 0, hp = MAX_HP, ammo = MAX_AMMO, t = 0, spawnT = 0, hits = 0, throws = 0, shake = 0, lastFire = false;
+let aim = { x: 0, y: 0 };
+const ray = new THREE.Raycaster();
+function drawHud() {
+  $('score').textContent = score;
+  $('hearts').textContent = '❤️'.repeat(hp) + '🤍'.repeat(MAX_HP - hp);
+  $('ammo').style.display = needMake() ? '' : 'none';
+  $('ammo').innerHTML = Array.from({ length: MAX_AMMO }, (_, i) => `<div class="ball${i < ammo ? '' : ' empty'}"></div>`).join('');
+  $('need').style.opacity = needMake() && ammo === 0 && state === 'play' ? 1 : 0;
+  const cs = L().cross; $('cross').style.width = $('cross').style.height = cs + 'px'; $('cross').style.margin = `-${cs / 2}px 0 0 -${cs / 2}px`;
+}
+function reset() {
+  audioInit();
+  for (const e of enemies) { scene.remove(e.m); e.slot.busy = false; } enemies = [];
+  for (const b of balls) scene.remove(b); balls = [];
+  score = 0; hp = MAX_HP; ammo = MAX_AMMO; t = 0; spawnT = .5; hits = 0; throws = 0;
+  state = 'play'; $('startPanel').classList.add('hidden'); $('overPanel').classList.add('hidden');
+  send('start'); send('s:0'); drawHud();
+}
+function gameOver() {
+  state = 'over';
+  if (score > best) { best = score; localStorage.setItem('sb_best', best); }
+  $('overScore').innerHTML = `分數 ${score}　命中率 ${throws ? Math.round(hits / throws * 100) : 0}%<br>最高 ${best}`;
+  $('overPanel').classList.remove('hidden'); overShown(); send('over'); send('s:' + score);
+}
+$('startBtn').onclick = reset; overButtons(reset);
+drawHud();
+
+// ---------------- 主迴圈 ----------------
+const clock = new THREE.Clock();
+function step(dt) {
+  const c = readControl('throwBtn', { point: cfg.aimPoint });
+  const tap = popTap();
+  // 開始和重來只能在 iPad 上點；點 Core2 螢幕不會開新局
+  const fireEdge = c.fire && !lastFire; lastFire = c.fire;
+  // 搖一搖做雪球
+  const made = popShakes().length + manualMake; manualMake = 0;
+  if (made && state === 'play' && ammo < MAX_AMMO) { ammo = Math.min(MAX_AMMO, ammo + made); sfx.make(); send('tick'); drawHud(); }
+
+  // 準星
+  const k = 1 - Math.exp(-dt * 12);
+  aim.x += (c.x * .92 - aim.x) * k; aim.y += (c.y * .85 - aim.y) * k;
+  $('cross').style.left = (aim.x + 1) / 2 * innerWidth + 'px';
+  $('cross').style.top = (1 - aim.y) / 2 * innerHeight + 'px';
+  // 鏡頭跟著準星稍微轉、被打中會晃
+  shake = Math.max(0, shake - dt * 2);
+  camera.position.set(camBase.x + aim.x * .6 + (Math.random() - .5) * shake, camBase.y + (Math.random() - .5) * shake, camBase.z);
+
+  if (state === 'play') {
+    t += dt;
+    spawnT -= dt;
+    const maxUp = Math.min(L().maxUp, 1 + Math.floor(t / 12));
+    if (spawnT <= 0 && enemies.length < maxUp) { spawnEnemy(); spawnT = Math.max(.4, 1.4 - t * .015) * (.6 + Math.random() * .8); }
+    if (tap || fireEdge) {
+      if (ammo > 0 || !needMake()) {
+        if (needMake()) ammo--; throws++; drawHud();
+        ray.setFromCamera(new THREE.Vector2(aim.x, aim.y), camera);
+        const hitsR = ray.intersectObjects([ground, ...enemies.map(e => e.m)], true);
+        let target = hitsR.length ? hitsR[0].point : ray.ray.at(60, new THREE.Vector3());
+        // 自動瞄準：準星附近有敵人就直接瞄他（簡易範圍最大）
+        let bestE = null, bd = L().assist;
+        for (const e of enemies) {
+          if (e.st !== 'up' && e.st !== 'rise') continue;
+          const c3 = e.m.position.clone().add(new THREE.Vector3(0, 2.2 * e.S, 0)), v = c3.clone().project(camera);
+          const d = Math.hypot((v.x - aim.x) * camera.aspect, v.y - aim.y);
+          if (d < bd) { bd = d; bestE = c3; }
+        }
+        if (bestE) target = bestE;
+        const from = camera.position.clone().add(new THREE.Vector3(.9, -.8, -1.2));
+        const T = clamp(from.distanceTo(target) / 42, .2, 1.2);
+        launch(from, target, T, null);
+        sfx.throw();
+      } else { sfx.empty(); $('need').animate([{ transform: 'translateX(-50%) scale(1.25)' }, { transform: 'translateX(-50%) scale(1)' }], 250); }
+    }
+  }
+
+  // 敵人：升起 → 停留（可能丟雪球）→ 降下
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i], m = e.m;
+    if (state !== 'play' && e.st !== 'down' && e.st !== 'knock') e.st = 'down';
+    e.k += dt;
+    if (e.st === 'rise') { m.position.y = (-4.5 + Math.min(1, e.k / .35) * 4.5) * e.S; if (e.k > .35) { e.st = 'up'; e.k = 0; } }
+    else if (e.st === 'up') {
+      m.position.y = Math.sin(e.k * 6) * .08;
+      if (e.willThrow && !e.thrown) {
+        const wind = e.k > e.throwAt - .9;
+        e.warn.visible = wind && Math.sin(e.k * 20) > -.5;
+        if (e.m.userData.arm) e.m.userData.arm.rotation.z = wind ? Math.min(1.8, (e.k - e.throwAt + .9) * 2.5) : 0;
+        if (e.k > e.throwAt) {
+          e.thrown = true; e.warn.visible = false; e.m.userData.arm.rotation.z = -.6;
+          const from = m.position.clone().add(new THREE.Vector3(.8 * e.S, 3 * e.S, 0));
+          const to = camera.position.clone().add(new THREE.Vector3((Math.random() - .5) * .8, -.2, 0));
+          launch(from, to, clamp(L().ballT - t * .006, L().ballT * .65, L().ballT), e); sfx.incoming();
+        }
+      }
+      if (e.k > e.stay) { e.st = 'down'; e.k = 0; e.warn.visible = false; }
+    } else if (e.st === 'down') { m.position.y = -Math.min(1, e.k / .3) * 4.5 * e.S; if (e.k > .3) { scene.remove(m); e.slot.busy = false; enemies.splice(i, 1); } }
+    else if (e.st === 'knock') { m.rotation.x = -Math.min(1.5, e.k * 6); m.position.y = -Math.max(0, e.k - .25) * 12; if (e.k > .8) { scene.remove(m); e.slot.busy = false; enemies.splice(i, 1); } }
+  }
+
+  // 雪球飛行
+  for (let i = balls.length - 1; i >= 0; i--) {
+    const b = balls[i], u = b.userData;
+    u.life -= dt;
+    u.v.addScaledVector(GRAV, dt); b.position.addScaledVector(u.v, dt);
+    let gone = u.life <= 0;
+    if (!u.enemy) {
+      // 我的雪球：打敵人、打飛來的雪球
+      for (const e of enemies) {
+        if (e.st !== 'up' && e.st !== 'rise') continue;
+        const cpos = e.m.position.clone().add(new THREE.Vector3(0, 2.2 * e.S, 0)), hk = e.S * L().hitK;
+        if (Math.abs(b.position.x - cpos.x) < 1.1 * hk && Math.abs(b.position.z - cpos.z) < 1.3 * hk && b.position.y > e.m.position.y && b.position.y < e.m.position.y + 4.4 * e.S) {
+          gone = true; e.st = 'knock'; e.k = 0; e.warn.visible = false; hits++;
+          const pts = e.kind === 'gold' ? 500 : e.kind === 'ginger' ? 150 : 100;
+          score += pts; snowBurst(b.position, 14);
+          if (e.kind === 'gold') { hp = Math.min(MAX_HP, hp + 1); sfx.gold(); send('gem'); popText(cpos, `+${pts} ❤️`); }
+          else { sfx.bonk(e.kind); send('boom'); popText(cpos, `+${pts}`); }
+          drawHud(); break;
+        }
+      }
+      if (!gone) for (const o of balls) {
+        if (o.userData.enemy && o.position.distanceTo(b.position) < 1.1) {
+          gone = true; o.userData.life = 0; score += 50; sfx.intercept(); snowBurst(b.position, 10, .7); popText(b.position, '+50 攔截！', '#8fdcff'); send('boom'); drawHud(); break;
+        }
+      }
+    } else if (b.position.z > camera.position.z - 1.2) {
+      // 敵人的雪球打到我
+      gone = true;
+      if (state === 'play') { hp--; shake = 1; splat(); sfx.hurt(); send('hit'); drawHud(); if (hp <= 0) gameOver(); }
+    }
+    if (!gone) for (const f of FORTS) {
+      if (Math.abs(b.position.x - f.x) < f.w / 2 && Math.abs(b.position.z - f.z) < 1.4 && b.position.y < f.top) { gone = true; snowBurst(b.position, 8, .7); sfx.splat(); break; }
+    }
+    if (!gone && b.position.y < .1) { gone = true; snowBurst(b.position, 8, .7); if (!u.enemy) sfx.splat(); }
+    if (gone) { scene.remove(b); balls.splice(i, 1); }
+  }
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const p = fx[i]; p.life -= dt;
+    if (p.life <= 0) { scene.remove(p.m); p.m.material.dispose(); fx.splice(i, 1); continue; }
+    p.f(p.life / p.max, dt);
+  }
+  if (state === 'play' && Math.random() < dt * 2) send('s:' + score);
+}
+renderer.setAnimationLoop(() => { step(Math.min(clock.getDelta(), 1 / 20)); renderer.render(scene, camera); });
+</script>
+</body>
+</html>

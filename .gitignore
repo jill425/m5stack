@@ -1,0 +1,5 @@
+.pio/
+.vscode/
+.DS_Store
+# 編譯時自動產生
+games/*/src/web_files.h

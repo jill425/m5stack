@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#03060f">
+<style>html{background:#03060f}</style>
+<title>Core2 Games</title>
+<style>
+  body{background:radial-gradient(ellipse at 50% 120%,#1d3b6b 0%,#0a1630 45%,#03060f 100%)}
+  #snow{position:fixed;inset:0}
+  #wrap{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px}
+  h1{margin:0;font-size:46px;letter-spacing:4px;color:#fff;text-shadow:0 0 18px #6cf}
+  h1 span{color:#ff5a5a}
+  #sub{font-size:17px;opacity:.8;margin-top:-14px}
+  #cards{display:flex;flex-wrap:wrap;justify-content:center;gap:18px;max-width:1100px;padding:0 20px}
+  .card{width:190px;height:220px;border-radius:22px;background:rgba(255,255,255,.08);border:3px solid rgba(255,255,255,.18);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-decoration:none;color:#fff;
+    transition:transform .15s,border-color .15s,background .15s}
+  .card .ic{font-size:72px;line-height:1}
+  .card b{font-size:21px}
+  .card small{font-size:14px;opacity:.75;text-align:center;padding:0 10px;line-height:1.35}
+  .card.sel{transform:scale(1.08);border-color:#ffd54a;background:rgba(255,213,74,.16);box-shadow:0 0 28px rgba(255,213,74,.4)}
+  #tip{font-size:15px;opacity:.75}
+  #wrap{gap:20px}
+</style>
+</head>
+<body>
+<canvas id="snow"></canvas>
+<div id="wrap">
+  <h1>CORE2 <span>XMAS</span> GAMES</h1>
+  <div id="sub">用 Core2 控制遊戲。</div>
+  <div id="cards"></div>
+  <div id="tip">1. 向左或向右傾斜 Core2，選遊戲。　2. 點 Core2 螢幕，開始遊戲。<br>你也可以點 iPad 上的遊戲。</div>
+</div>
+<script type="module">
+import { $, setupUI, input, popTap, cfg, bell, audioOK, ac } from '/common.js';
+setupUI({ game: 'menu', menu: false });
+
+const GAMES = [
+  { href: '/sleigh.html', ic: '🛷', name: '雪橇送禮', desc: '傾斜 Core2，駕駛雪橇。<br>把禮物丟進煙囪。' },
+  { href: '/bells.html', ic: '🔔', name: '搖鈴節奏', desc: '跟著節拍搖 Core2。<br>有 5 首歌。' },
+  { href: '/snowball.html', ic: '⛄', name: '雪球大戰', desc: '用 Core2 瞄準。<br>點 Core2 螢幕，丟雪球。' },
+  { href: '/tree.html', ic: '🎄', name: '裝飾聖誕樹', desc: '掛裝飾。搖 Core2，下雪。<br>吹氣，打開彩燈。' },
+  { href: '/space.html', ic: '🚀', name: 'Star Drift', desc: '駕駛太空船。<br>飛過隕石帶。' },
+];
+let sel = +sessionStorage.getItem('menuSel') || 0;
+$('cards').innerHTML = GAMES.map((g, i) => `<a class="card" href="${g.href}" id="c${i}"><div class="ic">${g.ic}</div><b>${g.name}</b><small>${g.desc}</small></a>`).join('');
+// 換頁時顯示「載入中」，避免空白畫面
+const ld = document.createElement('div');
+ld.style.cssText = 'position:fixed;inset:0;z-index:99;display:none;align-items:center;justify-content:center;background:#03060f;color:#fff;font-size:30px;font-weight:700';
+document.body.appendChild(ld);
+function go(href, i) { ld.textContent = (i == null ? GAMES[sel] : GAMES[i]).ic + ' 載入中…'; ld.style.display = 'flex'; setTimeout(() => location.href = href, 30); }
+addEventListener('pageshow', () => ld.style.display = 'none');
+GAMES.forEach((g, i) => $('c' + i).addEventListener('click', e => { e.preventDefault(); sessionStorage.setItem('menuSel', i); go(g.href, i); }));
+const show = () => GAMES.forEach((g, i) => $('c' + i).classList.toggle('sel', i === sel));
+show();
+
+// Core2：傾斜超過一定角度就移一格，回正後才能再移（不會一直跑）
+let armed = true;
+const NOTES = [784, 880, 988, 1047, 1175];
+setInterval(() => {
+  const x = (cfg.invX ? -1 : 1) * input.r;
+  if (armed && Math.abs(x) > 18) {
+    sel = (sel + (x > 0 ? 1 : -1) + GAMES.length) % GAMES.length;
+    armed = false; show();
+    if (audioOK()) bell(ac.currentTime, NOTES[sel], .4, .12);
+  } else if (Math.abs(x) < 8) armed = true;
+  if (popTap() && !input.c) { sessionStorage.setItem('menuSel', sel); go(GAMES[sel].href); }
+}, 40);
+
+// 背景下雪
+const cv = $('snow'), g = cv.getContext('2d');
+let flakes = [];
+function resize() { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; }
+addEventListener('resize', resize); resize();
+for (let i = 0; i < 160; i++) flakes.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 3, s: .02 + Math.random() * .05, w: Math.random() * 6 });
+(function loop(t) {
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.fillStyle = 'rgba(255,255,255,.85)';
+  for (const f of flakes) {
+    f.y += f.s * .016; if (f.y > 1.02) { f.y = -.02; f.x = Math.random(); }
+    const x = (f.x + Math.sin(t / 1500 + f.w) * .01) * cv.width;
+    g.beginPath(); g.arc(x, f.y * cv.height, f.r * devicePixelRatio, 0, 7); g.fill();
+  }
+  requestAnimationFrame(loop);
+})(0);
+</script>
+</body>
+</html>
